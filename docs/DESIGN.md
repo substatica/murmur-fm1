@@ -53,8 +53,30 @@ So we plan selectable **quality modes** (resolution against length), a well-know
 processors with small RAM. Freezing a capture to flash (as zp12 does for samples) is a later feature.
 
 JIANT's own `eng_grain.c` granulates live input with an 8 s history, but it is compiled only for host ports
-(`FELUCCA_HOST_POWER`: emulator, Android), not for the FM-1 itself. That fits the budget above. We may read it for
-ideas, but the murmur engine is written fresh around the device's limits.
+(`FELUCCA_HOST_POWER`: emulator, Android), not for the FM-1 itself. That fits the budget above.
+
+For comparison, KARMA's CLOUD (on the device) records mono 8-bit µ-law at 22.05 kHz into 64 KiB (1.49 s), sharing
+the ring with another effect because KARMA is full. murmur has nothing else competing for RAM, so it can afford 4×
+that.
+
+## 3b. Engine starting point: Clouds' granular player
+
+Sources and licenses: [SOURCES.md](SOURCES.md) #5, #6.
+
+- **Start from KARMA's `cloud_dsp.c`** (MIT, Emilie Gillet; fixed-point port of Clouds' `GranularSamplePlayer`). It
+  already runs on the FM-1 in the audio ISR with 16 grains, and has a measured overload behaviour (grain cap that
+  sheds under load and recovers). It plugs in over a ring through `CL_RING_T` / `CL_RD`, so 16-bit and µ-law storage
+  are both just a macro.
+- **Upgrade it toward the original** where the budget allows, checking each step against the float reference
+  (`pichenettes/eurorack` `clouds/dsp`, built on the host as KARMA's `tests/cloud_ref` does):
+  more grains (24–32, one more core if needed), Hermite reads, stereo recording, full rate (44.1 kHz) in the
+  high-quality modes.
+- **Add what KARMA left out**, all MIT in Clouds: the diffuser (`fx/diffuser.h`), the reverb (`fx/reverb.h`), and
+  possibly the WSOLA pitch-shifter / looping-delay modes later.
+- **murmur's own additions** (ideas from JIANT `eng_grain.c` and GrainBrick's public feature list; no code from
+  GrainBrick): playhead travel modes (forward / reverse / ping-pong / random / key-picked position), grain pitch
+  played from the keys with scale quantise, shimmer feedback (octave-shifted grains fed back), and grains synced to
+  MIDI clock.
 
 ## 4. Architecture
 
@@ -111,7 +133,12 @@ Import (verbatim where possible, headers kept, modifications marked):
 - `firmware/src/ota*.c`, `storage*.c`, `lcd.c`/`gfx.c` (as needed), `libc.c`
 - build tooling: `build.sh`, `tools/build.py`, `tools/get_toolchain.sh`, the `fm1pkg` packager
 
-Written fresh: `src/grain/*` (engine), `src/ui/*` (murmur's screens), `src/main.c` glue, host-side test harness.
+From KARMA ([SOURCES.md](SOURCES.md) #5): `cloud_dsp.c` (MIT) and, as reference, `cloud.c` (µ-law codec, grain
+cap, feedback).
+
+Written fresh: the engine around the grain player (`src/grain/*`), `src/ui/*` (murmur's screens), `src/main.c` glue,
+host-side test harness. Do **not** import Felucca Assets (icons atlas, panel image, sample pack), which are all rights
+reserved.
 
 ## 6. Plan
 
@@ -134,12 +161,6 @@ Written fresh: `src/grain/*` (engine), `src/ui/*` (murmur's screens), `src/main.
   already in the imported `usb.c` and costs little.
 - Is a stereo buffer worth halving the length? Decide after listening tests.
 
-## Pinned upstream commits
+## Upstream sources
 
-| Repo | Commit | Date |
-| --- | --- | --- |
-| juanjiant-bit/JIANT-BYTE | `94f8ac9761ea2b8af58c17686682c4b8e5e12856` | 2026-12-04 |
-| juanjiant-bit/JIANT | `05f95b9e383b743fda10a69764730b963e85bdc3` | 2026-12-04 |
-| keremimo/melodee | `73b54d4946c945a17b28bd99462dbaa07afecca2` | 2026-11-28 |
-
-All GPL-3.0(-only). murmur is GPL-3.0-only.
+Pinned commits, licenses and what each one may be used for: [SOURCES.md](SOURCES.md). murmur is GPL-3.0-only.

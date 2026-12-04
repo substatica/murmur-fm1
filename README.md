@@ -26,7 +26,13 @@ murmur builds on the bare-metal FM-1 work of the community firmware scene:
 - [Melodee](https://github.com/keremimo/melodee) by Kerem Kilic: USB host enumeration, with contributions by
   recursivefieldinstruments.
 
-Each imported file keeps its original copyright header.
+- [KARMA](https://github.com/eatyourgreensstudio-dotcom/karma-fm1): the fixed-point port of Clouds' granular player
+  (`cloud_dsp.c`) and its CPU-overload handling on the FM-1.
+- [Clouds](https://github.com/pichenettes/eurorack) by Emilie Gillet (MIT): the granular player, diffuser and reverb
+  designs. Not affiliated with or endorsed by Mutable Instruments.
+
+Each imported file keeps its original copyright header. The full source and license log is
+[docs/SOURCES.md](docs/SOURCES.md).
 
 ## License
 
