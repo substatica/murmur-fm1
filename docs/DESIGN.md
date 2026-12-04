@@ -99,6 +99,14 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   pan, and **depth its level** (near 1.0, far 0.6), so a turning shape brings grains forward and back. FORM 0 is
   the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer, and joins the
   curves' birds (torus, helix strands, knot, Lissajous) with faint lines.
+- **MORPH**: the flock wanders between the formations and the free flock by itself. It picks any other state at
+  random, glides straight there (eased in and out, not through the formations between, as FORM's knob does), holds
+  it, then picks again. Turned up, the holds shorten from ~12 s to ~1 s and the glides from ~6 s to ~1 s (each hold
+  ±40 %). 0 is off (FORM rules). It runs whatever SWIRL is: SWIRL moves the shapes, MORPH changes them. The view
+  names the formation it is in.
+- **Glides**: PITCH glides (~150 ms) from keys, MIDI and the knob, and the grains already sounding retune along it
+  (`CL_RETUNE`), each keeping its own DETUNE, never sped past the newest sample. POSITION and WIDTH glide ~60 ms.
+  MIX, FEEDBACK, the reverb's amount and the delay's time glide too.
 - **FX on the cloud** (the wet signal, so MIX still sets dry against all of it; FEEDBACK takes the cloud before
   them):
   - **DETUNE**: each grain's own random pitch, up to ±100 cents (curved: half the knob is under 25 cents). Set per
