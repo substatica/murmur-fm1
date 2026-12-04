@@ -26,7 +26,8 @@ static __attribute__((noinline)) uint64_t mul64u(uint64_t a, uint64_t b) { retur
 #define CL_NG GR_MAX_GRAINS
 #define CL_CAP_MIN 1u                   /* turns on cloud_dsp.c's grain cap: cl_cap, from gr_params.grains */
 static uint8_t cl_cap = CL_NG;
-#define CL_FLOCK_NEXT(pos, pan, slot) flock_next(&(pos), &(pan), (slot))   /* each grain from the flock (flock.c) */
+#define CL_FLOCK_NEXT(pos, pan, gain, slot) flock_next(&(pos), &(pan), &(gain), (slot))   /* each grain from the
+                                                                                      * flock (flock.c) */
 #define CL_FADES                        /* each grain's envelope: FADE IN, FADE OUT, CURVE (cloud_dsp.c) */
 static uint32_t detune_ratio(uint32_t ratio);
 #define CL_GRAIN_RATIO(r) detune_ratio(r)   /* each grain's own speed: DETUNE */
@@ -148,6 +149,7 @@ void gr_defaults(gr_params_t *p)
     p->position = 0.25f;
     p->width = 0.3f;
     p->swirl = 0.4f;
+    p->form = 0.0f;
     p->size = 0.45f;
     p->pitch = 0.0f;
     p->density = 0.75f;
@@ -275,6 +277,7 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         float fill = G.filled >= G.len ? 1.0f : (float)G.filled / (float)G.len;
         F.center = clamp01(p->position) * fill;
         F.width = clamp01(p->width) * fill;
+        F.form = clamp01(p->form);
     }
     if (++F.tick >= FL_EVERY) {
         F.tick = 0;
@@ -392,6 +395,7 @@ uint32_t gr_flock(gr_bird_t *b, uint32_t max)
         float y = F.b[i].y < -1.0f ? -1.0f : F.b[i].y > 1.0f ? 1.0f : F.b[i].y;
         b[i].pos = (uint16_t)(flock_pos(&F.b[i]) * 65535.0f);
         b[i].pan = (int16_t)(y * 32767.0f);
+        b[i].depth = (int8_t)((F.b[i].z < -1.0f ? -1.0f : F.b[i].z > 1.0f ? 1.0f : F.b[i].z) * 127.0f);
         b[i].singing = (uint8_t)(singing >> i & 1u);
     }
     return i;

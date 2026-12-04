@@ -31,8 +31,9 @@
  * most (hers: 40 to 64), the recording read with a straight line between samples (hers: Hermite's curve).
  * Levels and positions: Q16 (1.0 = 65536). No signed 64-bit division.
  *
- * Modified for murmur (2026): an optional hook, CL_FLOCK_NEXT(pos, pan, slot), lets the includer choose each new grain's
- * position and pan (murmur's flock, grain.c) instead of P->position and a random pan. Without it, unchanged.
+ * Modified for murmur (2026): an optional hook, CL_FLOCK_NEXT(pos, pan, gain, slot), lets the includer choose each new
+ * grain's position, pan and level (murmur's flock, grain.c) instead of P->position, a random pan and full level.
+ * Without it, unchanged.
  * And with CL_CAP_MIN, the levelling's count of sounding grains no longer includes the free slots the cap withholds
  * (it did: with the cap below CL_NG the scheduler believed those slots were playing and started too few grains).
  * With CL_FADES, each grain's envelope is two fades (in and out, each a share of the grain) and a curve between
@@ -187,8 +188,9 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
         if (na && seed) {                             /* ScheduleGrain + Grain::Start */
             cl_grain_t *g = &C->g[avail[--na]];
 #ifdef CL_FLOCK_NEXT                                  /* (murmur) where and how wide the grain is, from the flock: */
-            int32_t f_pos, f_pan;                     /* f_pos Q16 0..65535 (as P->position), f_pan -32768..32767; */
-            CL_FLOCK_NEXT(f_pos, f_pan, (uint32_t)(g - C->g));   /* the last: the grain's slot */
+            int32_t f_pos, f_pan, f_gain;             /* f_pos Q16 0..65535 (as P->position), f_pan -32768..32767,
+                                                       * f_gain its level, Q15 (32768: as is); */
+            CL_FLOCK_NEXT(f_pos, f_pan, f_gain, (uint32_t)(g - C->g));   /* the last: the grain's slot */
             int32_t pan = 32768 + (int32_t)(CL_MULS(P->spread, f_pan) >> 16);
 #define CL_POS f_pos
 #else
@@ -242,6 +244,12 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
             pan = pan < 0 ? 0 : pan > 65536 ? 65536 : pan;
             g->gl = (int16_t)cl_tab(CL_SIN, pan >> 1);
             g->gr = (int16_t)cl_tab(CL_SIN, (65536 - pan) >> 1);
+#ifdef CL_FLOCK_NEXT
+            if (f_gain < 32768) {                     /* (murmur) the bird's level: its depth in a formation */
+                g->gl = (int16_t)((g->gl * f_gain) >> 15);
+                g->gr = (int16_t)((g->gr * f_gain) >> 15);
+            }
+#endif
             g->on = 1;
             C->hint += ((gs8 << 8) - C->hint) / 10;
             C->phasor = 0;

@@ -9,14 +9,15 @@
  *
  * Controls
  *   K1..K4      the page's four parameters
- *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, OUT, FX, DELAY)
+ *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, OUT, FX, DELAY); FLOCK's FORM
+ *               makes the flock a tumbling 3D formation (flock.c)
  *   ENV SEL GLO FX   straight to a page: ENV, FLOCK, OUT, FX (FX again: DELAY, and back)
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
- *   MIDI        notes as the keys; CC 20..41 the parameters in page order; CC 64 (sustain) FREEZE
+ *   MIDI        notes as the keys; CC 20..42 the parameters in page order; CC 64 (sustain) FREEZE
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -30,15 +31,15 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
-enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_FDBK, P_MIX,
-       P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, NP };
+enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_FORM, P_FDBK,
+       P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, NP };
 static const struct {
     const char *name;
     uint8_t max, def;
 } PD[NP] = {
     {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
-    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"FORM", 127, 0},
     {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
@@ -49,12 +50,12 @@ enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_OUT, PG_FX, PG_DELAY };
 static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "OUT", "FX", "DELAY"};
 static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
-                                        {P_WIDTH, P_SWIRL, P_SPREAD, NONE},
+                                        {P_WIDTH, P_SWIRL, P_SPREAD, P_FORM},
                                         {P_FDBK, P_MIX, P_QUAL, NONE},
                                         {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                         {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D33u                /* "MRM3" (MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
+#define SET_MAGIC 0x4D524D34u                /* "MRM4" (MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
                                               * loads the defaults */
 typedef struct {
     uint32_t magic;
@@ -87,6 +88,7 @@ static void params_apply(void)
     p.curve = v01(P_CURVE);
     p.width = v01(P_WIDTH);
     p.swirl = v01(P_SWIRL);
+    p.form = v01(P_FORM);
     p.spread = v01(P_SPREAD);
     p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
     p.feedback = v01(P_FDBK);
@@ -195,6 +197,16 @@ static void int_text(int32_t v, char *b, int plus)
     *b = 0;
 }
 
+/* FORM as flock.c reads it (fl_form_map): how strongly the formation holds (0..1), and the nearest formation (0..5) */
+#define NFORMS 6
+static const char *const FORM_NAME[NFORMS] = {"SPHERE", "TORUS", "HELIX", "KNOT", "CUBE", "LISSA"};
+static uint32_t form_nearest(float *strength)
+{
+    float f = v01(P_FORM), s = f <= 0.125f ? 0.0f : (f - 0.125f) / 0.875f * (float)(NFORMS - 1);
+    *strength = f * 8.0f > 1.0f ? 1.0f : f * 8.0f;
+    return (uint32_t)(s + 0.5f);
+}
+
 /* a parameter's value as the screen shows it */
 static void value_text(uint32_t p, char *b)
 {
@@ -228,6 +240,18 @@ static void value_text(uint32_t p, char *b)
         float ms = 10.0f * fm_exp2f((float)v / 127.0f * 6.1798f) * (74.0f / 72.5f);
         int_text((int32_t)(ms + 0.5f), b, 0);
         text_cat(b, "ms");
+        break;
+    }
+    case P_FORM: {                           /* FREE, then the formation it is nearest (FREE>SPH while drawn into it) */
+        float st;
+        uint32_t k = form_nearest(&st);
+        if (v == 0u)
+            text_cat(b, "FREE");
+        else if (st < 1.0f) {
+            text_cat(b, ">");
+            text_cat(b, FORM_NAME[0]);
+        } else
+            text_cat(b, FORM_NAME[k]);
         break;
     }
     case P_CURVE:                            /* linear .. cosine */
@@ -486,13 +510,44 @@ static void draw_view(void)
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
     nb = gr_flock(b, GR_MAX_GRAINS);
-    for (i = 0; i < nb; i++) {
-        int32_t bx = 239 - (int32_t)((uint32_t)b[i].pos * 239u / 65535u);
-        int32_t by = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
-        if (b[i].singing)
-            cv_rect(bx - 2, by - 2, 5, 5, C_HI);
-        else
-            cv_rect(bx - 1, by - 1, 3, 3, C_GRAY);
+    {
+        int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
+        uint8_t order[GR_MAX_GRAINS];
+        float st;
+        uint32_t k = form_nearest(&st), j;
+        for (i = 0; i < nb; i++) {
+            bx[i] = 239 - (int32_t)((uint32_t)b[i].pos * 239u / 65535u);
+            by[i] = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
+            order[i] = (uint8_t)i;
+        }
+        /* FORM: the curves' birds joined in order, faintly, so the shape reads as an object: TORUS, KNOT and LISSA
+         * round their loop, HELIX along each strand (every other bird); not the SPHERE's or the CUBE's points */
+        if (v01(P_FORM) > 0.0f && st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
+            uint32_t step = k == 2u ? 2u : 1u;
+            for (i = 0; i < nb; i++) {
+                j = i + step;
+                if (j >= nb) {
+                    if (k == 2u)
+                        continue;             /* (a helix's strands end) */
+                    j -= nb;
+                }
+                cv_line(bx[i], by[i], bx[j], by[j], C_LINE);
+            }
+        }
+        for (i = 1; i < nb; i++)              /* far to near: the near birds drawn over the far */
+            for (j = i; j > 0 && b[order[j - 1]].depth < b[order[j]].depth; j--) {
+                uint8_t t = order[j];
+                order[j] = order[j - 1];
+                order[j - 1] = t;
+            }
+        for (i = 0; i < nb; i++) {
+            uint32_t q = order[i];
+            int32_t r = 1 + (127 - b[q].depth) / 100;   /* near birds bigger: radius 1 (far) .. 3 (near) */
+            if (b[q].singing)
+                cv_rect(bx[q] - r - 1, by[q] - r - 1, 2 * r + 3, 2 * r + 3, C_HI);
+            else
+                cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1, b[q].depth > 40 ? C_DIM : C_GRAY);
+        }
     }
     if (frozen)
         cv_text(4, 2, &FONT_XS, "FROZEN", C_HI);

@@ -19,6 +19,8 @@ typedef struct {
     float position;   /* 0..1: the centre of the window the flock flies in, how far back in the buffer (0 = now) */
     float width;      /* 0..1: the window's width, as a share of the buffer (0: every grain at POSITION) */
     float swirl;      /* 0..1: the flock's energy: 0 still, 1 fast and restless (flock.c) */
+    float form;       /* 0..1: the flock in 3D: 0 free; up to 1/8 drawn into a formation; then SPHERE, TORUS, HELIX,
+                       * KNOT, CUBE, LISSAJOUS, morphing, tumbling (flock.c) */
     float size;       /* 0..1: grain length, 10 ms .. 0.73 s, exponential */
     float pitch;      /* semitones, -48..+48 (knob + keys), fractional allowed */
     float density;    /* 0..1: 0.5 = no new grains; above: more at random times; below: more at a steady rate */
@@ -73,6 +75,7 @@ uint32_t gr_grain_ages(uint16_t *age, uint32_t max);
 typedef struct {
     uint16_t pos;
     int16_t pan;
+    int8_t depth;     /* FORM's depth: -127 near .. 127 far (0 in the free flock) */
     uint8_t singing;
 } gr_bird_t;
 uint32_t gr_flock(gr_bird_t *b, uint32_t max);

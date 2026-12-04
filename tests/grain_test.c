@@ -175,6 +175,65 @@ static void test_flock(void)
     CHECK(outside == 0, "width 0: %u birds away from POSITION", outside);
 }
 
+/* FORM: the flock in 3D */
+static void test_form(void)
+{
+    gr_params_t p;
+    gr_bird_t a[GR_MAX_GRAINS], b[GR_MAX_GRAINS];
+    uint32_t t = 0, i, n, s, outside, moved;
+    int dmin, dmax;
+
+    gr_defaults(&p);                          /* FORM 0: flat, as before */
+    gr_init(ring, RING_LOG2, 43);
+    run(&p, 1.0, 1, 0.5, 0, &t);
+    n = gr_flock(a, GR_MAX_GRAINS);
+    for (i = 0, s = 0; i < n; i++)
+        s += a[i].depth != 0;
+    CHECK(s == 0, "FORM 0: %u birds have depth", s);
+
+    for (s = 0; s <= 6u; s++) {               /* the formations: 1/8 (SPHERE) then each next one, 1/7 of the rest on */
+        p.position = 0.5f;
+        p.width = 0.3f;
+        p.swirl = 0.7f;
+        p.form = s == 0u ? 0.125f : 0.125f + 0.875f * (float)(s - 1u) / 5.0f;
+        if (s == 6u)
+            p.form = 0.9f;                    /* (a morph between two) */
+        gr_init(ring, RING_LOG2, 47 + s);
+        t = 0;
+        run(&p, 3.5, 1, 0.5, 0, &t);          /* (the buffer full: the window as set) */
+        n = gr_flock(a, GR_MAX_GRAINS);
+        dmin = 127;
+        dmax = -127;
+        outside = 0;
+        for (i = 0; i < n; i++) {
+            double pos = a[i].pos / 65535.0;
+            outside += pos < 0.349 || pos > 0.651;
+            if (a[i].depth < dmin)
+                dmin = a[i].depth;
+            if (a[i].depth > dmax)
+                dmax = a[i].depth;
+        }
+        CHECK(outside == 0, "FORM %.3f: %u birds outside the window", p.form, outside);
+        CHECK(dmax - dmin > 60, "FORM %.3f: depth only %d..%d", p.form, dmin, dmax);
+        run(&p, 0.4, 1, 0.1, 0, &t);          /* it tumbles */
+        gr_flock(b, GR_MAX_GRAINS);
+        for (i = 0, moved = 0; i < n; i++)
+            moved += a[i].pos != b[i].pos || a[i].pan != b[i].pan || a[i].depth != b[i].depth;
+        CHECK(moved > n / 2u, "FORM %.3f: only %u birds moved", p.form, moved);
+    }
+
+    gr_defaults(&p);                          /* SWIRL 0: still, but the formation is taken */
+    p.swirl = 0.0f;
+    p.form = 0.3f;
+    gr_init(ring, RING_LOG2, 59);
+    t = 0;
+    run(&p, 1.0, 1, 0.5, 0, &t);
+    n = gr_flock(a, GR_MAX_GRAINS);
+    for (i = 0, s = 0; i < n; i++)
+        s += a[i].depth != 0;
+    CHECK(s > n / 2u, "FORM at SWIRL 0: only %u birds took a depth", s);
+}
+
 /* the birds that sing are the ones the grains came from: some sing while grains sound */
 static void test_singing(void)
 {
@@ -439,6 +498,7 @@ int main(void)
     test_no_grains_at_noon();
     test_deterministic();
     test_flock();
+    test_form();
     test_singing();
     test_quality();
     test_sound_from_the_start();

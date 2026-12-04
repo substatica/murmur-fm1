@@ -10,7 +10,14 @@
  * The birds follow Reynolds' boids rules (cohesion, alignment, separation), plus what makes a murmuration rather
  * than a swarm: a wandering attractor the flock chases, a turning force around it so the flock wheels, a soft wall
  * at the window's edges, and a little noise. SWIRL scales the forces and the top speed: 0 freezes the flock where it
- * is (grains still come from its frozen shape), 1 is a fast, restless flock. Updated every FL_EVERY chunks. */
+ * is (grains still come from its frozen shape), 1 is a fast, restless flock. Updated every FL_EVERY chunks.
+ *
+ * FORM: the flock in 3D. Turned up from 0 the birds are drawn from the free murmuration into a formation (the
+ * first eighth of the knob), then through a series of them, morphing from one to the next: SPHERE, TORUS (a coil
+ * round a ring), HELIX (a double one), KNOT (a trefoil), CUBE, LISSAJOUS (a 3D Lissajous figure). The birds flow
+ * along the curves, the formation tumbles about three axes, and it is seen in perspective; SWIRL sets the speed of
+ * all of it. The projection is what sounds: x where the grain reads, y its pan, and its depth z its level (near:
+ * full, far: 0.6). At FORM 0 nothing of this applies: the free flock, flat, at full level, as before. */
 #define FL_N GR_MAX_GRAINS
 #define FL_EVERY 4u                              /* chunks of 32 frames between updates: ~344 Hz */
 #define FL_DT ((float)(FL_EVERY * 32u) / 44100.0f)
@@ -22,8 +29,11 @@
 #define FL_SEP 0.05f                             /* away from close neighbours .. */
 #define FL_SEP_R2 0.12f                          /* .. closer than sqrt of this (about a sixth of the window) */
 
+#define FL_SHAPES 6                              /* SPHERE TORUS HELIX KNOT CUBE LISSAJOUS */
+
 typedef struct {
     float x, y, vx, vy;
+    float z;                                     /* depth (FORM): -1 near .. +1 far, 0 in the free flock */
 } bird_t;
 
 static struct {
@@ -32,6 +42,9 @@ static struct {
     float ph1, ph2, turn;                         /* its wander, and which way the flock wheels (+-1, drifting) */
     uint32_t rng, next, tick;
     float center, width;                          /* POSITION and WIDTH this chunk (0..1) */
+    float form;                                   /* FORM this chunk (0..1) */
+    float strength;                               /* how far the birds are held to the formation (0 free .. 1) */
+    float rot[3], flow;                           /* the formation's three rotation angles, its flow along the curve */
     uint8_t of_slot[FL_N];                        /* the bird each grain slot was started from */
 } F;
 
@@ -75,8 +88,11 @@ static void flock_init(uint32_t seed)
         F.b[i].y = 0.5f * fl_sin(a) + 0.2f * fl_rand();
         F.b[i].vx = 0.2f * fl_rand();
         F.b[i].vy = 0.2f * fl_rand();
+        F.b[i].z = 0.0f;
         F.of_slot[i] = (uint8_t)i;
     }
+    F.form = F.strength = 0.0f;
+    F.rot[0] = F.rot[1] = F.rot[2] = F.flow = 0.0f;
     F.ax = F.ay = 0.0f;
     F.ph1 = 0.0f;
     F.ph2 = 1.7f;
@@ -87,13 +103,136 @@ static void flock_init(uint32_t seed)
     F.width = 0.2f;
 }
 
+/* ------------------------------------------------------------- FORM --- */
+static inline float fl_cos(float x) { return fl_sin(x + 1.5707963f); }
+
+/* the cube's 24 points: its 8 corners, its 12 edges' middles, 4 of its faces' middles */
+static const int8_t FL_CUBE[24][3] = {
+    {-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1},
+    {0, -1, -1}, {1, 0, -1}, {0, 1, -1}, {-1, 0, -1}, {0, -1, 1}, {1, 0, 1}, {0, 1, 1}, {-1, 0, 1},
+    {-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}, {0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0},
+};
+_Static_assert(FL_N == 24, "FL_CUBE has a point a bird");
+
+/* bird i's place on formation s (0..FL_SHAPES-1), the birds flowing along it by `flow` (radians); about +-0.85 */
+static void fl_shape(uint32_t s, uint32_t i, float flow, float *p)
+{
+    float u = (float)i / (float)FL_N, th = 6.2831853f * u;
+    switch (s) {
+    case 0: {                                     /* SPHERE: a Fibonacci spiral over it, turning */
+        float yy = 1.0f - 2.0f * ((float)i + 0.5f) / (float)FL_N, r = fl_sqrt(1.0f - yy * yy);
+        float a = (float)i * 2.3999632f + flow;
+        p[0] = 0.8f * r * fl_cos(a);
+        p[1] = 0.8f * yy;
+        p[2] = 0.8f * r * fl_sin(a);
+        break;
+    }
+    case 1: {                                     /* TORUS: a coil five times round a ring, running along it */
+        float t = th + flow * 0.5f, psi = 5.0f * t, rr = 0.55f + 0.25f * fl_cos(psi);
+        p[0] = rr * fl_cos(t);
+        p[1] = rr * fl_sin(t);
+        p[2] = 0.25f * fl_sin(psi);
+        break;
+    }
+    case 2: {                                     /* HELIX: two strands, a turn and a half, twisting */
+        float v = (float)(i >> 1) / (float)(FL_N / 2), a = v * 9.424778f + flow + (i & 1u ? 3.1415927f : 0.0f);
+        p[0] = 1.5f * (v - 0.46f);
+        p[1] = 0.45f * fl_cos(a);
+        p[2] = 0.45f * fl_sin(a);
+        break;
+    }
+    case 3: {                                     /* KNOT: a trefoil, the birds travelling round it */
+        float t = th + flow * 0.3f;
+        p[0] = 0.27f * (fl_sin(t) + 2.0f * fl_sin(2.0f * t));
+        p[1] = 0.27f * (fl_cos(t) - 2.0f * fl_cos(2.0f * t));
+        p[2] = -0.35f * fl_sin(3.0f * t);
+        break;
+    }
+    case 4:                                       /* CUBE: corners, edges, faces (rigid: it only tumbles) */
+        p[0] = 0.5f * (float)FL_CUBE[i][0];
+        p[1] = 0.5f * (float)FL_CUBE[i][1];
+        p[2] = 0.5f * (float)FL_CUBE[i][2];
+        break;
+    default: {                                    /* LISSAJOUS: 3 : 2 : 5, its phases drifting */
+        p[0] = 0.8f * fl_sin(3.0f * th + flow);
+        p[1] = 0.8f * fl_sin(2.0f * th);
+        p[2] = 0.8f * fl_sin(5.0f * th + 0.7f * flow);
+        break;
+    }
+    }
+}
+
+/* FORM 0..1 -> how strongly the birds keep to a formation, and which (0 .. FL_SHAPES-1, fractional: a morph) */
+static void fl_form_map(float form, float *strength, float *shape)
+{
+    *strength = form * 8.0f > 1.0f ? 1.0f : form * 8.0f;
+    *shape = form <= 0.125f ? 0.0f : (form - 0.125f) / 0.875f * (float)(FL_SHAPES - 1);
+}
+
+/* every bird's target: the formation (two morphed), turned about x, y and z, in perspective -> x, y in the window
+ * and the stereo field (-1..1), z its depth */
+static void fl_targets(float shape, float t[FL_N][3])
+{
+    uint32_t i, s0 = (uint32_t)shape, s1 = s0 + 1u < FL_SHAPES ? s0 + 1u : s0;
+    float m = shape - (float)s0;
+    float ca = fl_cos(F.rot[0]), sa = fl_sin(F.rot[0]), cb = fl_cos(F.rot[1]), sb = fl_sin(F.rot[1]);
+    float cc = fl_cos(F.rot[2]), sc = fl_sin(F.rot[2]);
+    for (i = 0; i < FL_N; i++) {
+        float p[3], q[3], x, y, z, d;
+        fl_shape(s0, i, F.flow, p);
+        if (m > 0.0f) {
+            fl_shape(s1, i, F.flow, q);
+            p[0] += (q[0] - p[0]) * m;
+            p[1] += (q[1] - p[1]) * m;
+            p[2] += (q[2] - p[2]) * m;
+        }
+        y = p[1] * ca - p[2] * sa;                /* about x */
+        z = p[1] * sa + p[2] * ca;
+        x = p[0] * cb + z * sb;                   /* about y */
+        z = -p[0] * sb + z * cb;
+        d = x * cc - y * sc;                      /* about z */
+        y = x * sc + y * cc;
+        x = d;
+        d = 1.0f / (1.0f + 0.35f * z);            /* perspective: near is bigger */
+        x *= d * 1.05f;
+        y *= d * 1.05f;
+        t[i][0] = x < -1.0f ? -1.0f : x > 1.0f ? 1.0f : x;
+        t[i][1] = y < -1.0f ? -1.0f : y > 1.0f ? 1.0f : y;
+        t[i][2] = z < -1.0f ? -1.0f : z > 1.0f ? 1.0f : z;
+    }
+}
+
 static void flock_step(float swirl)
 {
-    float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT;
+    float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT, shape, tg[FL_N][3];
     uint32_t i, j;
-    if (swirl <= 0.001f)
-        return;                                   /* frozen in place */
+    fl_form_map(F.form, &F.strength, &shape);
+    if (swirl <= 0.001f) {                        /* frozen in place; a formation still taken, still */
+        if (F.strength > 0.0f) {
+            fl_targets(shape, tg);
+            for (i = 0; i < FL_N; i++) {
+                float kf = 0.12f * F.strength;
+                F.b[i].x += (tg[i][0] - F.b[i].x) * kf;
+                F.b[i].y += (tg[i][1] - F.b[i].y) * kf;
+                F.b[i].z += (tg[i][2] - F.b[i].z) * kf;
+            }
+        }
+        return;
+    }
+    if (F.strength > 0.0f) {                      /* the formation turns and flows, at SWIRL's pace */
+        static const float RATE[3] = {0.9f, 0.6f, 0.25f};
+        for (i = 0; i < 3u; i++) {
+            F.rot[i] += dt * swirl * RATE[i];
+            if (F.rot[i] > 6.2831853f)
+                F.rot[i] -= 6.2831853f;
+        }
+        F.flow += dt * swirl * 1.2f;
+        if (F.flow > 62.831853f)                  /* (a multiple of every curve's period) */
+            F.flow -= 62.831853f;
+        fl_targets(shape, tg);
+    }
     k = swirl * swirl * 4.0f + swirl;             /* the forces' scale */
+    k *= 1.0f - 0.85f * F.strength;               /* (held to a formation, the flock's own forces give way) */
     vmax = 0.15f + 2.6f * swirl;                  /* window-widths a second (the window is 2 wide) */
     /* the attractor wanders a slow Lissajous; the turning direction drifts and now and then reverses */
     F.ph1 += dt * (0.21f + 0.9f * swirl);
@@ -154,6 +293,16 @@ static void flock_step(float swirl)
         }
         b->x += b->vx * dt;
         b->y += b->vy * dt;
+        if (F.strength > 0.0f) {                  /* FORM: each bird drawn to its place in the formation (~25 ms) */
+            float kf = 0.12f * F.strength;
+            b->x += (tg[i][0] - b->x) * kf;
+            b->y += (tg[i][1] - b->y) * kf;
+            b->z += (tg[i][2] - b->z) * kf;
+            b->vx *= 1.0f - 0.3f * F.strength;
+            b->vy *= 1.0f - 0.3f * F.strength;
+        } else {
+            b->z *= 0.95f;                        /* (free again: back to flat) */
+        }
         if (b->x > 1.0f) b->x = 1.0f, b->vx = -b->vx * 0.5f;
         if (b->x < -1.0f) b->x = -1.0f, b->vx = -b->vx * 0.5f;
         if (b->y > 1.0f) b->y = 1.0f, b->vy = -b->vy * 0.5f;
@@ -168,14 +317,22 @@ static float flock_pos(const bird_t *b)
     return p < 0.0f ? 0.0f : p > 1.0f ? 1.0f : p;
 }
 
-/* cloud_dsp.c's CL_FLOCK_NEXT: the next bird in turn gives the new grain in slot `slot` its position and pan */
-static void flock_next(int32_t *pos, int32_t *pan, uint32_t slot)
+/* a bird's level from its depth (FORM): near 1, far 0.6, scaled in by how far the formation holds (free: 1) */
+static float flock_gain(const bird_t *b)
+{
+    float z = b->z < -1.0f ? -1.0f : b->z > 1.0f ? 1.0f : b->z;
+    return 1.0f - F.strength * 0.2f * (1.0f + z);
+}
+
+/* cloud_dsp.c's CL_FLOCK_NEXT: the next bird in turn gives the new grain in slot `slot` its position, pan and level */
+static void flock_next(int32_t *pos, int32_t *pan, int32_t *gain, uint32_t slot)
 {
     uint32_t i = F.next++ % FL_N;
     const bird_t *b = &F.b[i];
     float y = b->y < -1.0f ? -1.0f : b->y > 1.0f ? 1.0f : b->y;
     *pos = (int32_t)(flock_pos(b) * 65535.0f);
     *pan = (int32_t)(y * 32767.0f);
+    *gain = (int32_t)(flock_gain(b) * 32768.0f);
     if (slot < FL_N)
         F.of_slot[slot] = (uint8_t)i;
 }
