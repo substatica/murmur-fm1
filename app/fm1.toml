@@ -10,6 +10,11 @@ usb_host = true                # HOME: the USB port as a host, for a class-compl
 usb_audio_in = true            # the FM-1 recordable over USB (device mode)
 usb_audio_out = true           # a computer plays into the FM-1 (device mode); the same path carries the audio
                                # interface's input in host mode (patches/bsp)
+usb_audio_split = true         # the two directions as two named devices on the computer, named from its side:
+usb_audio_out_name = "murmur In"    # what the computer plays into murmur (Windows: "Speakers (murmur In)")
+usb_audio_in_name = "murmur Out"    # murmur's sound, for the computer to record ("Line (murmur Out)")
+usb_serial = true              # a serial from the chip ID, with this USB configuration and id_prefix mixed in: the
+                               # computer takes murmur as a new device, with these names, not the last firmware's
 # the site and firmware.json (docs/FIRMWARE-JSON.md)
 tagline = "live granular murmurations for the FM-1"
 repo = "https://github.com/substatica/murmur-fm1"
