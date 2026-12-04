@@ -209,6 +209,25 @@ static uint32_t form_nearest(float *strength)
     return (uint32_t)(s + 0.5f);
 }
 
+/* x with one decimal under 10 ("2.4"), whole above ("17"), ">99" past 99, then unit ("s") */
+static void num1_text(float x, char *b, const char *unit)
+{
+    char d[4];
+    if (x > 99.4f) {
+        b[0] = 0;
+        text_cat(b, ">99");
+    } else if (x >= 9.95f) {
+        int_text((int32_t)(x + 0.5f), b, 0);
+    } else {
+        int32_t t = (int32_t)(x * 10.0f + 0.5f);
+        int_text(t / 10, b, 0);
+        text_cat(b, ".");
+        int_text(t % 10, d, 0);
+        text_cat(b, d);
+    }
+    text_cat(b, unit);
+}
+
 /* a parameter's value as the screen shows it */
 static void value_text(uint32_t p, char *b)
 {
@@ -244,14 +263,6 @@ static void value_text(uint32_t p, char *b)
         text_cat(b, "ms");
         break;
     }
-    case P_MORPH:                            /* OFF, or how fast the flock wanders between formations */
-        if (v == 0u)
-            text_cat(b, "OFF");
-        else {
-            int_text((int32_t)(v * 100u / PD[p].max), b, 0);
-            text_cat(b, "%");
-        }
-        break;
     case P_FORM: {                           /* FREE, then the formation it is nearest (FREE>SPH while drawn into it);
                                               * AUTO while MORPH chooses (the view names the formation) */
         float st;
@@ -277,14 +288,52 @@ static void value_text(uint32_t p, char *b)
             text_cat(b, "%");
         }
         break;
-    case P_DENS:                             /* Clouds' density: noon none, left steady, right random */
-        if (v >= 60u && v <= 67u)
+    case P_DENS: {                           /* grains at once, on average: GRAINS' most (24) x overlap^3, as
+                                              * cloud_dsp.c aims, held to GRAINS; left of noon at a steady rate,
+                                              * right at random (grain.c's mapping) */
+        float d = (float)v / 127.0f * 65535.0f, o, n;
+        o = d >= 34734.0f ? (d - 34734.0f) * (138936.0f / 4294967296.0f)
+          : d <= 30802.0f ? (30802.0f - d) * (138936.0f / 4294967296.0f) : 0.0f;
+        o = o > 1.0f ? 1.0f : o;
+        n = (float)GR_MAX_GRAINS * o * o * o;
+        n = n > (float)set.v[P_GRAINS] ? (float)set.v[P_GRAINS] : n;
+        if (o <= 0.0f)
             text_cat(b, "NONE");
         else {
-            text_cat(b, v < 60u ? "STDY " : "RAND ");
-            int_text((int32_t)(v < 60u ? (60u - v) * 100u / 60u : (v - 67u) * 100u / 60u), b + 5, 0);
+            text_cat(b, d < 32768.0f ? "STD " : "RND ");
+            num1_text(n, b + 4, "");
         }
         break;
+    }
+    case P_MORPH:                            /* how long each formation holds (flock.c fl_auto_step: its mean) */
+        if (v == 0u)
+            text_cat(b, "OFF");
+        else
+            num1_text(0.6f + 11.4f * (1.0f - (float)v / 127.0f), b, "s");
+        break;
+    case P_SWIRL:                            /* one turn of the formation (flock.c: 0.9 x SWIRL radians a second) */
+        if (v == 0u)
+            text_cat(b, "STILL");
+        else
+            num1_text(6.2831853f / (0.9f * (float)v / 127.0f), b, "s");
+        break;
+    case P_WIDTH:                            /* the window, in seconds of the buffer (its length at QUAL) */
+        num1_text((float)v / 127.0f * 2.972f * (float)(1u << set.v[P_QUAL]), b, "s");
+        break;
+    case P_DECAY: {                          /* the reverb's tail to -60 dB: Clouds' loop (~15,460 samples, 0.35 s)
+                                              * passes its time twice a turn; 3 / -log10(time^2) turns (damping
+                                              * shortens the highs' further) */
+        float rt = 0.35f + 0.63f * (float)v / 127.0f;
+        num1_text(0.35f * 3.0f / (-2.0f * fm_log2f(rt) * 0.30103f), b, "s");
+        break;
+    }
+    case P_DFDBK: {                          /* audible echoes: until -40 dB, at 0.95 x REPEATS round the loop */
+        float g = 0.95f * (float)v / 127.0f;
+        int32_t n = g <= 0.0f ? 1 : 1 + (int32_t)(-6.643856f / fm_log2f(g));   /* log2(0.01) / log2(g) */
+        int_text(n, b, 0);
+        text_cat(b, "x");                    /* (the screen: "12x"; the reader says the same) */
+        break;
+    }
     default:
         int_text((int32_t)(v * 100u / PD[p].max), b, 0);
         text_cat(b, "%");
