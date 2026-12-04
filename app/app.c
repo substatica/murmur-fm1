@@ -1,0 +1,534 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 murmur contributors */
+/* murmur: live granular murmurations for the M-VAVE FM-1.
+ *
+ * The sound comes in over USB: a class-compliant audio interface on the FM-1's port (HOME: host mode; the FM-1 gives
+ * the port no power), or a computer playing into the FM-1 (device mode, the default). It is recorded into a 2.97 s
+ * buffer (5.9 s, 11.9 s at the lower qualities) and a flock of grains wheels through a window of it like a
+ * murmuration (dsp/grain.c, dsp/flock.c).
+ *
+ * Controls
+ *   K1..K4      the page's four parameters        EDIT / SELECT   the next page (GRAIN, FLOCK, OUT)
+ *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
+ *   REC         FREEZE on / off                   PLAY            one grain now
+ *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
+ *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
+ *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
+ *   MIDI        notes as the keys; CC 20..31 the parameters in page order; CC 64 (sustain) FREEZE
+ *
+ * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
+#include "fastmath.h"
+#include "dsp/grain.h"
+
+#define RING_LOG2 17u                        /* 131072 samples, 256 KiB: 2.97 s at 44.1 kHz */
+static int16_t ring[1u << RING_LOG2] PLAT_POOL;
+
+/* ------------------------------------------------------------ parameters --- */
+enum { P_POS, P_SIZE, P_DENS, P_TEXT, P_WIDTH, P_SWIRL, P_SPREAD, P_PITCH, P_FDBK, P_MIX, P_QUAL, P_GRAINS, NP };
+static const struct {
+    const char *name;
+    uint8_t max, def;
+} PD[NP] = {
+    {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"TEXT", 127, 76},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"PITCH", 96, 48},
+    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0}, {"GRAINS", GR_MAX_GRAINS, 16},
+};
+#define NPAGES 3u
+static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "FLOCK", "OUT"};
+static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_TEXT},
+                                        {P_WIDTH, P_SWIRL, P_SPREAD, P_PITCH},
+                                        {P_FDBK, P_MIX, P_QUAL, P_GRAINS}};
+
+#define SET_MAGIC 0x4D524D31u                /* "MRM1": another magic (or a bad value) loads the defaults */
+typedef struct {
+    uint32_t magic;
+    uint8_t v[NP];
+    int8_t octave;                           /* the keys: -2 .. +2 */
+    uint8_t page;
+} settings_t;
+static settings_t set;
+static uint8_t set_dirty;
+
+/* what the audio interrupt reads: written by the main loop (params_apply), copied once a block */
+static gr_params_t live;
+static volatile uint32_t trig_req;           /* main loop: one more grain asked */
+static uint32_t trig_done;                   /* audio: the requests served */
+static volatile uint8_t frozen, panicked;
+static int32_t transpose;                    /* semitones from the keys / MIDI notes */
+static int32_t last_key = -1;                /* the key whose transposition holds (lit) */
+
+static float v01(uint32_t p) { return (float)set.v[p] / (float)PD[p].max; }
+
+static void params_apply(void)
+{
+    gr_params_t p;
+    gr_defaults(&p);
+    p.position = v01(P_POS);
+    p.size = v01(P_SIZE);
+    p.density = v01(P_DENS);
+    p.texture = v01(P_TEXT);
+    p.width = v01(P_WIDTH);
+    p.swirl = v01(P_SWIRL);
+    p.spread = v01(P_SPREAD);
+    p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
+    p.feedback = v01(P_FDBK);
+    p.mix = v01(P_MIX);
+    p.quality = set.v[P_QUAL];
+    p.grains = set.v[P_GRAINS] ? set.v[P_GRAINS] : 1u;
+    p.freeze = frozen;
+    p.trigger = 0;
+    live = p;                                /* (the audio interrupt copies it whole each block) */
+}
+
+static void settings_defaults(void)
+{
+    uint32_t i;
+    set.magic = SET_MAGIC;
+    for (i = 0; i < NP; i++)
+        set.v[i] = PD[i].def;
+    set.octave = 0;
+    set.page = 0;
+}
+
+static void settings_load(void)
+{
+    uint32_t i;
+    int ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
+             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES;
+    for (i = 0; ok && i < NP; i++)
+        ok = set.v[i] <= PD[i].max;
+    if (!ok)
+        settings_defaults();
+}
+
+void app_init(void)
+{
+    settings_load();
+    gr_init(ring, RING_LOG2, 0x4D75726Du);
+    params_apply();
+    plat_usb_audio_route(1);                 /* the USB audio is the engine's input */
+}
+
+/* ----------------------------------------------------------------- audio --- */
+void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
+{
+    gr_params_t p = live;
+    uint32_t t = trig_req, i;
+    if (panicked) {
+        for (i = 0; i < 2u * n; i++)
+            lr[i] = 0;
+        return;
+    }
+    p.trigger = t != trig_done;
+    trig_done = t;
+    gr_process(&p, plat_usb_audio_in(), lr, n);
+    for (i = 0; i < 2u * n; i++)             /* MASTER */
+        lr[i] = (int32_t)(((int64_t)lr[i] * (int32_t)master_q12) >> 12);
+}
+
+void app_panic(void) { panicked = 1; }
+
+/* -------------------------------------------------------------------- UI --- */
+static struct {
+    char msg[2][24];
+    uint32_t msg_until;
+    uint32_t keys, btn;
+    uint32_t touched_at[NP];                 /* a parameter changed: its cell lit for a moment */
+    uint8_t host_kind;                       /* the host's device: 0 none, 1 audio, 2 MIDI */
+    uint8_t redraw, redraw_params;
+    gr_stats_t st;
+} ui;
+
+static void text_cat(char *d, const char *s)
+{
+    while (*d)
+        d++;
+    while (*s)
+        *d++ = *s++;
+    *d = 0;
+}
+
+static void int_text(int32_t v, char *b, int plus)
+{
+    char t[12];
+    int n = 0;
+    uint32_t u = (uint32_t)(v < 0 ? -v : v);
+    do
+        t[n++] = (char)('0' + u % 10u);
+    while ((u /= 10u) && n < 11);
+    if (v < 0)
+        *b++ = '-';
+    else if (plus && v > 0)
+        *b++ = '+';
+    while (n)
+        *b++ = t[--n];
+    *b = 0;
+}
+
+/* a parameter's value as the screen shows it */
+static void value_text(uint32_t p, char *b)
+{
+    static const char *const QUAL[3] = {"FULL", "HALF", "LOFI"};
+    uint32_t v = set.v[p];
+    b[0] = 0;
+    switch (p) {
+    case P_SIZE: {                           /* 10 ms .. 725 ms: 10 x 72.5^f, as grain.c's curve */
+        float ms = 10.0f * fm_exp2f((float)v / 127.0f * 6.1798f);
+        int_text((int32_t)(ms + 0.5f), b, 0);
+        text_cat(b, "ms");
+        break;
+    }
+    case P_PITCH:
+        int_text((int32_t)v - 48, b, 1);
+        break;
+    case P_QUAL:
+        text_cat(b, QUAL[v < 3u ? v : 2u]);
+        break;
+    case P_GRAINS:
+        int_text((int32_t)v, b, 0);
+        break;
+    case P_DENS:                             /* Clouds' density: noon none, left steady, right random */
+        if (v >= 60u && v <= 67u)
+            text_cat(b, "NONE");
+        else {
+            text_cat(b, v < 60u ? "STDY " : "RAND ");
+            int_text((int32_t)(v < 60u ? (60u - v) * 100u / 60u : (v - 67u) * 100u / 60u), b + 5, 0);
+        }
+        break;
+    default:
+        int_text((int32_t)(v * 100u / PD[p].max), b, 0);
+        text_cat(b, "%");
+        break;
+    }
+}
+
+void app_say(const char *a, const char *b)
+{
+    uint32_t i;
+    char t[48];
+    for (i = 0; i < 23u && a && a[i]; i++)
+        ui.msg[0][i] = a[i];
+    ui.msg[0][i] = 0;
+    for (i = 0; i < 23u && b && b[i]; i++)
+        ui.msg[1][i] = b[i];
+    ui.msg[1][i] = 0;
+    ui.msg_until = plat_ms() + 1300u;
+    ui.redraw = 1;
+    if (ann_on()) {
+        t[0] = 0;
+        text_cat(t, ui.msg[0]);
+        if (ui.msg[1][0]) {
+            text_cat(t, " ");
+            text_cat(t, ui.msg[1]);
+        }
+        ann_say(t, 0, ANN_NOW);
+    }
+}
+
+static void param_step(uint32_t p, int32_t e)
+{
+    int32_t step = e * ((e > 2 || e < -2) && PD[p].max > 24u ? 4 : 1);   /* a fast turn moves further */
+    int32_t v = clamp((int32_t)set.v[p] + step, 0, PD[p].max);
+    char t[16];
+    if (v == set.v[p])
+        return;
+    set.v[p] = (uint8_t)v;
+    set_dirty = 1;
+    ui.touched_at[p] = plat_ms() | 1u;
+    ui.redraw_params = 1;
+    params_apply();
+    value_text(p, t);
+    if (ann_on())
+        ann_say(PD[p].name, t, ANN_NOW);
+}
+
+static void page_step(int32_t d)
+{
+    set.page = (uint8_t)((set.page + NPAGES + (uint32_t)(d % (int32_t)NPAGES)) % NPAGES);
+    ui.redraw_params = 1;
+    app_say("PAGE", PAGE_NAME[set.page]);
+}
+
+static void freeze_set(int on)
+{
+    if (frozen == (on != 0))
+        return;
+    frozen = (uint8_t)(on != 0);
+    params_apply();
+    app_say("FREEZE", frozen ? "ON" : "OFF");
+}
+
+static void transpose_to(int32_t note, int32_t key)
+{
+    transpose = clamp(note - 60, -48, 48);
+    last_key = key;
+    params_apply();
+    trig_req++;
+    ui.redraw = 1;
+}
+
+static void host_toggle(void)
+{
+    int on = plat_usb_host_state() == USBH_OFF;
+    plat_usb_host(on);
+    ui.host_kind = 0;
+    app_say("USB HOST", on ? "STARTING" : "OFF");
+}
+
+static void host_messages(void)
+{
+    switch (plat_usb_host_msg()) {
+    case USBH_MSG_ON: app_say("USB IN", "PLUG IN INTERFACE"); break;
+    case USBH_MSG_OFF: ui.host_kind = 0; app_say("USB", "COMPUTER"); break;
+    case USBH_MSG_AUDIO: ui.host_kind = 1; app_say("USB IN", "READY"); break;
+    case USBH_MSG_MIDI: ui.host_kind = 2; app_say("USB IN", "MIDI DEVICE"); break;
+    case USBH_MSG_NOMIDI: app_say("USB IN", "NOT 16BIT 44.1/48K"); break;
+    case USBH_MSG_LOW: app_say("USB IN", "LOW SPEED: NO"); break;
+    case USBH_MSG_LOST: ui.host_kind = 0; app_say("USB IN", "DEVICE LOST"); break;
+    default: break;
+    }
+}
+
+static void midi(void)
+{
+    uint32_t pkt;
+    int port;
+    while (plat_midi_in(&pkt, &port)) {
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24 & 0x7Fu;
+        if ((st & 0xF0u) == 0x90u && d2)
+            transpose_to((int32_t)d1, -1);
+        else if ((st & 0xF0u) == 0xB0u) {
+            if (d1 >= 20u && d1 < 20u + NP) {
+                uint32_t p = d1 - 20u;
+                set.v[p] = (uint8_t)((d2 * PD[p].max + 63u) / 127u);
+                set_dirty = 1;
+                ui.touched_at[p] = plat_ms() | 1u;
+                ui.redraw_params = 1;
+                params_apply();
+            } else if (d1 == 64u) {
+                freeze_set(d2 >= 64u);
+            }
+        }
+    }
+}
+
+static void input(void)
+{
+    uint32_t keys = plat_keys(), btn = plat_buttons(), k, i;
+    int32_t e;
+    for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
+        uint32_t bit = 1u << k;
+        if ((keys & bit) && !(ui.keys & bit))
+            transpose_to(53 + (int32_t)k + 12 * set.octave, (int32_t)k);
+    }
+    for (k = 0; k < NB; k++) {
+        uint32_t bit = 1u << k;
+        if (!(btn & bit) || (ui.btn & bit))
+            continue;
+        switch (k) {
+        case B_EDIT: page_step(1); break;
+        case B_SEL: page_step(-1); break;
+        case B_REC: freeze_set(!frozen); break;
+        case B_PLAY: trig_req++; break;
+        case B_HOME: host_toggle(); break;
+        case B_OCTDN:
+        case B_OCTUP: {
+            int32_t o = clamp(set.octave + (k == B_OCTUP ? 1 : -1), -2, 2);
+            char t[4];
+            if (o != set.octave) {
+                set.octave = (int8_t)o;
+                set_dirty = 1;
+                int_text(o, t, 1);
+                app_say("OCTAVE", o ? t : "0");
+            }
+            break;
+        }
+        case B_SAVE:
+            if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
+                set_dirty = 0;
+                app_say("SAVED", "");
+            } else {
+                app_say("SAVE", "FAILED");
+            }
+            break;
+        default: break;
+        }
+    }
+    for (i = 0; i < 4u; i++)                 /* K1..K4: the page's four */
+        if ((e = plat_enc(EN_K1 + (int)i)) != 0)
+            param_step(PAGE[set.page][i], e);
+    if ((e = plat_enc(EN_ALGO)) != 0)
+        param_step(P_POS, e);
+    if ((e = plat_enc(EN_PRESET)) != 0)
+        param_step(P_SWIRL, e);
+    if ((e = plat_enc(EN_SELECT)) != 0)
+        page_step(e);
+    ui.keys = keys;
+    ui.btn = btn;
+    plat_glow(1);
+    plat_leds((frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF ? 1u << B_HOME : 0u) |
+                  (set_dirty ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
+              last_key >= 0 ? 1u << last_key : 0u);
+}
+
+void app_input_only(void) { input(); }
+
+/* the header: the name and the input's state, or a message for a moment */
+static void draw_header(void)
+{
+    uint32_t now = plat_ms();
+    int state = plat_usb_host_state();
+    const char *src = state == USBH_OFF ? "USB: COMPUTER" : state == USBH_LOOKING ? "USB IN: LOOKING"
+                    : ui.host_kind == 1 ? "USB IN: AUDIO" : "USB IN: MIDI";
+    cv_begin(240, 32, C_BLACK);
+    if (now < ui.msg_until) {
+        int32_t x = cv_text(8, 6, &FONT_B, ui.msg[0], C_WHITE);
+        cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
+    } else {
+        cv_text(8, 6, &FONT_B, APP_NAME, C_WHITE);
+        cv_text(232 - text_w(&FONT_XS, src), 11, &FONT_XS, src,
+                state == USBH_CONNECTED && ui.host_kind == 1 ? C_HI : C_GRAY);
+    }
+    cv_blit(0, 0);
+}
+
+/* the murmuration: the buffer (oldest left, now right), the window the flock flies in, the birds (lit: a grain from
+ * it sounds now) */
+#define VIEW_Y 34
+#define VIEW_H 80
+static void draw_view(void)
+{
+    gr_bird_t b[GR_MAX_GRAINS];
+    uint32_t x, i, nb, len = ui.st.ring_len, fill = ui.st.fill_q16;
+    int32_t mid = VIEW_H / 2, cx, half;
+    float c = v01(P_POS) * (float)fill / 65536.0f, w = v01(P_WIDTH) * (float)fill / 65536.0f;
+    cv_begin(240, VIEW_H, C_BLACK);
+    cx = 239 - (int32_t)(c * 239.0f);
+    half = (int32_t)(w * 239.0f * 0.5f);
+    cv_rect(cx - half, 0, 2 * half + 1, VIEW_H, C_LINE);   /* the window */
+    for (x = 0; x < 240u; x++) {             /* the buffer, a column per 1/240 of it */
+        int16_t mn, mx;
+        int32_t y0, y1;
+        gr_span((239u - x) * len / 240u, (240u - x) * len / 240u, &mn, &mx);
+        y0 = mid - (int32_t)mx * (mid - 2) / 32768;
+        y1 = mid - (int32_t)mn * (mid - 2) / 32768;
+        if (y1 > y0)
+            cv_rect((int32_t)x, y0, 1, y1 - y0, C_DIM);
+        else
+            cv_pset((int32_t)x, mid, C_DIM);
+    }
+    if (!frozen)
+        cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
+    nb = gr_flock(b, GR_MAX_GRAINS);
+    for (i = 0; i < nb; i++) {
+        int32_t bx = 239 - (int32_t)((uint32_t)b[i].pos * 239u / 65535u);
+        int32_t by = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
+        if (b[i].singing)
+            cv_rect(bx - 2, by - 2, 5, 5, C_HI);
+        else
+            cv_rect(bx - 1, by - 1, 3, 3, C_GRAY);
+    }
+    if (frozen)
+        cv_text(4, 2, &FONT_XS, "FROZEN", C_HI);
+    cv_blit(0, VIEW_Y);
+}
+
+/* the page's four parameters: name, value, a bar */
+static void draw_params(void)
+{
+    uint32_t i, now = plat_ms();
+    char t[16];
+    cv_begin(240, 80, C_BLACK);
+    for (i = 0; i < NPAGES; i++) {           /* the pages' names, this one lit */
+        cv_text(8 + (int32_t)i * 60, 0, &FONT_XS, PAGE_NAME[i], i == set.page ? C_WHITE : C_DIM);
+    }
+    for (i = 0; i < 4u; i++) {
+        uint32_t p = PAGE[set.page][i];
+        int32_t x = 4 + (int32_t)i * 59, wbar = 54;
+        int lit = ui.touched_at[p] && now - ui.touched_at[p] < 400u;
+        cv_text(x, 20, &FONT_XS, PD[p].name, lit ? C_HI : C_GRAY);
+        value_text(p, t);
+        cv_text(x, 36, &FONT_S, t, lit ? C_WHITE : C_HI);
+        cv_rect(x, 62, wbar, 4, C_LINE);
+        cv_rect(x, 62, (int32_t)set.v[p] * wbar / PD[p].max, 4, lit ? C_WHITE : C_HI);
+    }
+    cv_blit(0, 120);
+}
+
+/* the footer: the input's level, the buffer, the keys' transposition and octave, grains sounding */
+static void draw_footer(void)
+{
+    char t[16], o[8];
+    int32_t lvl = ui.st.in_peak >> 16;       /* 0..127 */
+    cv_begin(240, 34, C_BLACK);
+    cv_text(4, 2, &FONT_XS, "IN", C_GRAY);
+    cv_rect(22, 6, 60, 6, C_LINE);
+    cv_rect(22, 6, lvl > 120 ? 60 : lvl * 60 / 120, 6, lvl > 120 ? C_WHITE : C_HI);
+    {                                        /* the buffer's length: "2.9s" */
+        char s[12], d[4];
+        int_text((int32_t)(ui.st.seconds_x100 / 100u), s, 0);
+        int_text((int32_t)(ui.st.seconds_x100 % 100u / 10u), d, 0);
+        text_cat(s, ".");
+        text_cat(s, d);
+        text_cat(s, "s");
+        cv_text(92, 2, &FONT_XS, "BUF", C_GRAY);
+        cv_text(118, 2, &FONT_XS, s, C_HI);
+    }
+    int_text(transpose, t, 1);
+    cv_text(4, 18, &FONT_XS, "KEY", C_GRAY);
+    cv_text(30, 18, &FONT_XS, transpose ? t : "0", C_HI);
+    int_text(set.octave, o, 1);
+    cv_text(64, 18, &FONT_XS, "OCT", C_GRAY);
+    cv_text(90, 18, &FONT_XS, set.octave ? o : "0", C_HI);
+    int_text((int32_t)ui.st.active, t, 0);
+    cv_text(150, 2, &FONT_XS, "GRAINS", C_GRAY);
+    cv_text(200, 2, &FONT_XS, t, C_HI);
+    cv_text(150, 18, &FONT_XS, frozen ? "FROZEN" : "LIVE", frozen ? C_WHITE : C_GRAY);
+    cv_blit(0, 204);
+}
+
+void app_ui_init(void)
+{
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.redraw = ui.redraw_params = 1;
+}
+
+void app_frame(void)
+{
+    static uint32_t frame, last_msg;
+    uint32_t now = plat_ms();
+    input();
+    midi();
+    host_messages();
+    if (ann_on())
+        ann_tick(now);
+    if (ui.msg_until && now >= ui.msg_until) {
+        ui.msg_until = 0;
+        ui.redraw = 1;
+    }
+    if (++frame % 2u == 0u) {                /* the murmuration and the footer: ~30 frames a second */
+        gr_stats(&ui.st);
+        draw_view();
+        draw_footer();
+    }
+    if (ui.redraw || frame - last_msg >= 30u) {   /* the header: on a change, and twice a second (the host's state) */
+        ui.redraw = 0;
+        last_msg = frame;
+        draw_header();
+    }
+    {
+        static uint32_t lit_until;           /* a touched cell's light goes out */
+        uint32_t i;
+        for (i = 0; i < NP; i++)
+            if (ui.touched_at[i] && now - ui.touched_at[i] < 450u && ui.touched_at[i] + 420u > lit_until)
+                lit_until = ui.touched_at[i] + 420u;
+        if (lit_until && now >= lit_until) {
+            lit_until = 0;
+            ui.redraw_params = 1;
+        }
+    }
+    if (ui.redraw_params) {
+        ui.redraw_params = 0;
+        draw_params();
+    }
+}

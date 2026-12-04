@@ -1,0 +1,354 @@
+murmur: USB host input from a class-compliant audio interface (felucca-bsp 7a9d4da, chip/usb.c,
+chip/usb_host.c, chip/usb_host_desc.h). The interface's isochronous input goes into the ring the computer's audio
+uses in device mode, so fm1-base's APP_USB_ROUTE hands it to the app. Ported from JIANT FM V10.53 / V10.57
+(Juan Ignacio Antonucci, GPL-3.0-only); the files are MPL-2.0 upstream and, so patched, distributed as part of
+murmur under GPL-3.0-only. See docs/DESIGN.md section 2 and docs/SOURCES.md.
+
+diff -ruN a/chip/usb.c b/chip/usb.c
+--- a/chip/usb.c	2026-12-04 17:30:40.535777300 -0500
++++ b/chip/usb.c	2026-12-04 17:30:40.577777300 -0500
+@@ -598,6 +598,19 @@
+ static uint8_t uo_fb[4] __attribute__((aligned(4)));
+ #endif
+ #endif
++/* (murmur) USB host audio input: a class-compliant audio interface on the host port (usb_host.c, FELUCCA_USB_HOST
++ * with FELUCCA_UAC_OUT plain) plays into the audio output's ring, as a computer does in device mode; uac_play and
++ * uac_play_take read it while uh_aud_on, the computer-facing device being off (usb.config 0). uh_aud_r48: the
++ * interface runs at 48 kHz, read at 48 / 44.1176 of the ring's rate. After JIANT FM V10.53 / V10.57 (Juan Ignacio
++ * Antonucci, GPL-3.0-only) */
++#if FELUCCA_USB_HOST && FELUCCA_UAC_OUT && UA_OUT_PLAIN
++#define UH_AUDIO 1
++static volatile uint8_t uh_aud_on, uh_aud_r48;
++#else
++#define UH_AUDIO 0
++#define uh_aud_on 0
++#define uh_aud_r48 0
++#endif
+ #if FELUCCA_UAC_MEM
+ /* the rings' block (FELUCCA_UAC_MEM): the input's ring, then the output's; uac_mem_bytes its size (a multiple of 4).
+  * uac_mem(p), the main loop with the interrupts off: lent (p: that many bytes, 4-aligned, zeroed) or taken back (0;
+@@ -3673,7 +3686,7 @@
+ {
+     uint32_t r = uo_r, fill = uo_w - r, i, pos = uo.pos, step;
+     float g = (float)gain_q12 * (1.0f / 16.0f), adj;            /* 16-bit to 24-bit (x 256), x gain / 4096 */
+-    if (!uo.alt || !usb.config) {
++    if (!uh_aud_on && (!uo.alt || !usb.config)) {     /* (murmur: or an audio interface on the host port) */
+         uo.go = 0;
+         return;
+     }
+@@ -3689,7 +3702,8 @@
+     uo.err += ((float)fill - (float)UO_TGT - uo.err) * 0.05f;
+     adj = uo.err * 2.0f;                                /* Q16 per frame of error */
+     adj = adj > 400.0f ? 400.0f : adj < -400.0f ? -400.0f : adj;
+-    step = (uint32_t)(65510.0f + adj);                  /* 65536 x 44100 / 44117.6 */
++    step = (uint32_t)((uh_aud_on && uh_aud_r48 ? 71304.0f : 65510.0f) + adj);   /* 65536 x 44100 (or, murmur: a
++                                                         * 48 kHz interface, 48000) / 44117.6 */
+     if (fill < (uint32_t)(((uint64_t)n * step) >> 16) + 2u) {
+         uo.underruns++;                                 /* ran dry: prime again */
+         uo.go = 0;
+diff -ruN a/chip/usb_host.c b/chip/usb_host.c
+--- a/chip/usb_host.c	2026-12-04 17:30:40.546782100 -0500
++++ b/chip/usb_host.c	2026-12-04 17:30:40.586792800 -0500
+@@ -27,13 +27,18 @@
+ #include "usb_host_desc.h"
+ 
+ enum { S_DEVCTL = 15, S_TXTYPE = 24, S_TXINTERVAL = 25, S_RXTYPE = 26, S_RXINTERVAL = 27 };
+-enum { UH_MSG_NONE, UH_MSG_ON, UH_MSG_OFF, UH_MSG_MIDI, UH_MSG_NOMIDI, UH_MSG_LOW, UH_MSG_LOST };
++enum { UH_MSG_NONE, UH_MSG_ON, UH_MSG_OFF, UH_MSG_MIDI, UH_MSG_NOMIDI, UH_MSG_LOW, UH_MSG_LOST,
++       UH_MSG_AUDIO };                                  /* (murmur) an audio interface's input is streaming */
+ #define UH_FIRST_ADDR 1u
+ #define UH_MAX_ERRORS 16u
+ #define UH_ROOT_TRIES 5u                                /* resets of a device that does not answer at all (uh_connect) */
+ 
+ static uint8_t uh_rx[64 + 4] __attribute__((aligned(4)));
++#if UH_AUDIO
++static uint8_t uh_cfg[512];                                  /* (murmur: an audio interface's configuration is long) */
++#else
+ static uint8_t uh_cfg[320];                                  /* a configuration, cut short if longer */
++#endif
+ static struct {
+     uint8_t want;                                       /* requested mode (main loop) */
+     uint8_t on;                                         /* the port is a host */
+@@ -44,6 +49,8 @@
+     uint8_t in_ep, out_mps, tx_count, tx_errors, line_idle;
+     uint8_t msg;                                        /* one UH_MSG_* for the application */
+     uint8_t answered;                                   /* the device on the root port answered its first request (uh_connect) */
++    uint8_t aud;                                        /* (murmur) the device is an audio interface: its channels (1, 2) */
++    uint8_t aud_r48;                                    /* (murmur) .. at 48 kHz */
+     volatile uint8_t errors;
+     uint32_t t_ms, retry_ms;
+     uint32_t tx_ms, hub_poll_ms;
+@@ -181,6 +188,67 @@
+     return r < 0 ? r : (int)got;
+ }
+ 
++#if UH_AUDIO
++/* (murmur) a control transfer with a short OUT data stage (SET_CUR: an audio interface's sample rate): SETUP, the
++ * data, the status (a zero-length IN). 0 done, < 0 a stall / error / timeout. After JIANT FM V10.53's uh_ctl_out */
++static int uh_ctl_out(uint8_t addr, uint8_t rt, uint8_t rq, uint16_t val, uint16_t idx, const uint8_t *data,
++                      uint32_t len)
++{
++    uint32_t i;
++    int r;
++    sie_wr(S_FADDR, addr);
++    sie_wr(S_INDEX, 0);
++    ep0buf[0] = rt;
++    ep0buf[1] = rq;
++    ep0buf[2] = (uint8_t)val;
++    ep0buf[3] = (uint8_t)(val >> 8);
++    ep0buf[4] = (uint8_t)idx;
++    ep0buf[5] = (uint8_t)(idx >> 8);
++    ep0buf[6] = (uint8_t)len;
++    ep0buf[7] = 0;
++    fm1_usb_ep0_send(ep0buf, 8);
++    sie_wr(S_CSR0, 0x0Au);                              /* SetupPkt | TxPktRdy */
++    if ((r = uh_csr0(0, 0x02u)) < 0)
++        return r;
++    for (i = 0; i < len; i++)
++        ep0buf[i] = data[i];
++    fm1_usb_ep0_send(ep0buf, len);
++    sie_wr(S_CSR0, 0x02u);                              /* TxPktRdy: the data */
++    if ((r = uh_csr0(0, 0x02u)) < 0)
++        return r;
++    sie_wr(S_CSR0, 0x60u);                              /* status: StatusPkt | ReqPkt (zero-length IN) */
++    r = uh_csr0(0x01u, 0);
++    if (r >= 0)
++        sie_wr(S_CSR0, 0);
++    return r < 0 ? r : 0;
++}
++
++/* (murmur) the device at addr, its configuration read: an audio interface with a capture stream? Then its
++ * configuration and capture alternate setting are selected, its rate set (44.1 kHz, else 48), and m describes the
++ * isochronous IN endpoint. 1 = an audio input, 0 = not one */
++static int uh_probe_audio(uint8_t addr, uint8_t mps, uint32_t total, uh_midi_t *m)
++{
++    static const uint8_t F441[3] = {0x44, 0xAC, 0x00}, F48[3] = {0x80, 0xBB, 0x00};
++    uh_aud_t a;
++    if (!uh_parse_uac(uh_cfg, total, &a))
++        return 0;
++    if (uh_ctl(addr, 0x00, 9, a.cfg, 0, 0, 0, mps) < 0 ||   /* SET_CONFIGURATION, SET_INTERFACE (the capture alt) */
++        uh_ctl(addr, 0x01, 11, a.alt, a.iface, 0, 0, mps) < 0)
++        return 0;
++    if (a.setf)                                         /* SET_CUR SAMPLING_FREQ_CONTROL to the endpoint (a refusal:
++                                                         * the interface is taken at the rate it runs) */
++        uh_ctl_out(addr, 0x22, 1, 0x0100, (uint16_t)(0x80u | a.ep), a.r48 ? F48 : F441, 3);
++    *m = (uh_midi_t){0};
++    m->found = 1;
++    m->in_ep = a.ep;
++    m->in_type = 1;                                     /* isochronous */
++    m->in_mps = a.mps;
++    uh.aud = a.ch;
++    uh.aud_r48 = a.r48;
++    return 1;
++}
++#endif
++
+ #if FELUCCA_USB_HOST_NAME
+ static void uh_name_read(uint8_t addr, uint8_t mps)     /* main loop, after SET_CONFIGURATION */
+ {
+@@ -243,6 +311,17 @@
+     }
+     if (cls == 9u)                                      /* a hub */
+         return depth == 0u ? uh_hub_probe(addr, mps, uh_cfg[5], m) : 0;
++#if UH_AUDIO
++    uh.aud = 0;
++    if (uh_probe_audio(addr, mps, total, m)) {          /* (murmur) an audio input first, even on an interface that
++                                                         * has MIDI too: one IN endpoint is hosted at a time */
++#if FELUCCA_USB_HOST_NAME
++        uh_name_read(addr, mps);
++#endif
++        uh.dev = addr;
++        return 1;
++    }
++#endif
+     if (!uh_parse_midi(uh_cfg, total, m))
+         return 0;
+     if (uh_ctl(addr, 0x00, 9, m->cfg, 0, 0, 0, mps) < 0)   /* SET_CONFIGURATION */
+@@ -332,12 +411,19 @@
+     uh.tx_count = uh.tx_errors = 0;
+     uh.line_idle = 0;
+     if (m->in_ep) {
++#if UH_AUDIO
++        if (uh.aud)                                     /* (murmur) an audio interface: its packets into the audio
++                                                         * output's buffer, read as a computer's (usb.c uac_play) */
++            fm1_usb_ep_rxbuf(1, ep4rx);
++        else
++#endif
+         fm1_usb_ep_rxbuf(1, uh_rx);
+         sie_wr(S_RXMAXP, 0xFF);
+         sie_wr(S_RXCSR1, 0x90);                         /* clear data toggle, flush */
+         sie_wr(S_RXCSR2, 0);
+         sie_wr(S_RXTYPE, (uint32_t)(m->in_type << 4 | m->in_ep));
+-        sie_wr(S_RXINTERVAL, m->in_type == 3u ? m->in_interval : 0u);
++        sie_wr(S_RXINTERVAL, m->in_type == 3u ? m->in_interval : m->in_type == 1u ? 1u : 0u);   /* (iso: every
++                                                                                                  * frame) */
+         sie_wr(S_RXCSR1, 0x20u);                        /* ReqPkt */
+     }
+     if (m->out_ep) {
+@@ -351,6 +437,15 @@
+     fm1_usb_ep_enable(1u << 1);
+     uh.errors = 0;
+     uh.fault = 0;
++#if UH_AUDIO
++    if (uh.aud) {                                       /* (murmur) a new stream: nothing of the last one played */
++        uo.go = 0;
++        uo_r = uo_w;
++        uh_aud_r48 = uh.aud_r48;
++        RING_PUBLISH();
++        uh_aud_on = 1;
++    } else
++#endif
+     midi_links++;
+     RING_PUBLISH();
+     uh.run = 1;
+@@ -361,6 +456,9 @@
+ static void uh_session_end(void)
+ {
+     uh.run = 0;
++#if UH_AUDIO
++    uh_aud_on = 0;                                      /* (murmur) the audio input stops: uac_play primes again */
++#endif
+     uh.out_mps = 0;
+     uh.tx_count = 0;
+     mo_r = mo_w;
+@@ -417,7 +515,7 @@
+     }
+     if (ok) {
+         uh_start_ep(&m);
+-        uh.msg = UH_MSG_MIDI;
++        uh.msg = uh.aud ? UH_MSG_AUDIO : UH_MSG_MIDI;   /* (murmur: or an audio input) */
+         uh.tried = 0;
+     } else {
+         if (!uh.tried)
+@@ -509,7 +607,7 @@
+                 uh_wait(100);                          /* newly attached device settles before port reset */
+                 if (uh_hub_status(p, b) && uh_hub_port_probe(p, (uint32_t)(b[0] | b[1] << 8), &m)) {
+                     uh_start_ep(&m);
+-                    uh.msg = UH_MSG_MIDI;
++                    uh.msg = uh.aud ? UH_MSG_AUDIO : UH_MSG_MIDI;   /* (murmur: or an audio input) */
+                     uh.tried = 0;
+                 }
+             }
+@@ -586,6 +684,45 @@
+         uh_fail();
+         return;
+     }
++#if UH_AUDIO
++    if (uh.aud) {                                       /* (murmur) an audio interface: a packet each frame (1 ms) into
++                                                         * the audio output's ring, a mono one doubled to stereo; an
++                                                         * isochronous error is a lost packet, never a fault. After
++                                                         * JIANT FM V10.53's uh_poll */
++        if (csr & 0x01u) {
++            uint32_t w = uo_w, f;
++            n = sie_rd(S_RXCOUNT1) | (sie_rd(S_RXCOUNT2) << 8);
++            if (n > sizeof ep4rx)
++                n = sizeof ep4rx;
++            fm1_usb_rx_sync();
++            if (uh.aud == 1u) {                         /* 16-bit mono: each sample both sides (backwards: in place) */
++                const uint16_t *m16 = (const uint16_t *)ep4rx;
++                f = n / 2u > UO_MAXF ? UO_MAXF : n / 2u;
++                for (i = f; i--;)
++                    ep4rx[i] = (uint32_t)m16[i] | (uint32_t)m16[i] << 16;
++            } else {
++                f = n / 4u > UO_MAXF ? UO_MAXF : n / 4u;
++            }
++            if (UO_N - (w - uo_r) < f) {
++                uo.overruns++;                          /* nobody reads it fast enough: dropped */
++            } else {
++                for (i = 0; i < f; i++)
++                    uo_ring[(w + i) & (UO_N - 1u)] = ep4rx[i];
++                RING_PUBLISH();
++                uo_w = w + f;
++            }
++            uo.pkts++;
++            uo.frames += f;
++            uh.pkts++;
++            sie_wr(S_RXCSR1, 0x10u);                    /* the packet released */
++            sie_wr(S_RXCSR1, 0x20u);                    /* and the next asked for */
++            return;
++        }
++        if ((csr & 0x0Cu) || !(csr & 0x20u))
++            sie_wr(S_RXCSR1, 0x20u);                    /* (an isochronous error: that frame's packet is lost) */
++        return;
++    }
++#endif
+     if (csr & 0x0Cu) {                                  /* Error / DataError: no usable answer */
+         if (++uh.errors >= UH_MAX_ERRORS) {
+             uh_fail();
+diff -ruN a/chip/usb_host_desc.h b/chip/usb_host_desc.h
+--- a/chip/usb_host_desc.h	2026-12-04 17:30:40.555812500 -0500
++++ b/chip/usb_host_desc.h	2026-12-04 17:30:40.594810100 -0500
+@@ -88,3 +88,73 @@
+         return pkt;
+     return 0u;
+ }
++
++/* (murmur) a USB audio class 1.0 capture interface (an audio interface's input): the first AudioStreaming alternate
++ * setting with an isochronous IN endpoint whose format is PCM type I, 16-bit, mono or stereo, at 44,100 Hz or, when
++ * the interface has no 44,100, 48,000 (the reader converts: usb.c uh_aud_r48). A stereo one is preferred: a mono
++ * one found first is kept only until a stereo one turns up. setf: more than one rate (or a range), so the rate must
++ * be set (SET_CUR to the endpoint). mps: the endpoint's packet size (88..200 bytes: up to 49 stereo frames, the
++ * ring's packet buffer). After JIANT FM V10.53 / V10.57's uh_parse_uac (Juan Ignacio Antonucci, GPL-3.0-only) */
++typedef struct {
++    uint8_t found, cfg, iface, alt;
++    uint8_t ep;                  /* endpoint number (without the direction bit) */
++    uint8_t ch, setf, r48;
++    uint16_t mps;
++} uh_aud_t;
++
++static int uh_parse_uac(const uint8_t *d, uint32_t len, uh_aud_t *a)
++{
++    uint32_t i = 0;
++    uint8_t cfg = 0, as = 0, fmt_ok = 0, ch = 0, setf = 0, iface = 0, alt = 0, r48 = 0;
++    *a = (uh_aud_t){0};
++    while (i + 2u <= len) {
++        uint32_t l = d[i];
++        if (l < 2u || i + l > len)
++            break;
++        if (d[i + 1] == 2u && l >= 9u) {
++            cfg = d[i + 5];
++        } else if (d[i + 1] == 4u && l >= 9u) {         /* an interface: AudioStreaming, an alternate setting with data */
++            as = d[i + 5] == 1u && d[i + 6] == 2u && d[i + 3] != 0u;
++            iface = d[i + 2];
++            alt = d[i + 3];
++            fmt_ok = 0;
++        } else if (d[i + 1] == 0x24u && l >= 8u && as && d[i + 2] == 2u) {   /* class-specific: FORMAT_TYPE */
++            uint32_t ft = d[i + 7], k, has = 0, h48 = 0;
++            if (d[i + 3] == 1u && (d[i + 4] == 1u || d[i + 4] == 2u) && d[i + 5] == 2u && d[i + 6] == 16u) {
++                if (!ft && l >= 14u) {                  /* a continuous range */
++                    uint32_t lo = d[i + 8] | d[i + 9] << 8 | (uint32_t)d[i + 10] << 16;
++                    uint32_t hi = d[i + 11] | d[i + 12] << 8 | (uint32_t)d[i + 13] << 16;
++                    has = lo <= 44100u && hi >= 44100u;
++                    h48 = lo <= 48000u && hi >= 48000u;
++                }
++                for (k = 0; ft && k < ft && 8u + 3u * k + 3u <= l; k++) {
++                    uint32_t f = d[i + 8 + 3 * k] | d[i + 9 + 3 * k] << 8 | (uint32_t)d[i + 10 + 3 * k] << 16;
++                    has |= f == 44100u;
++                    h48 |= f == 48000u;
++                }
++            }
++            fmt_ok = (uint8_t)(has || h48);
++            r48 = (uint8_t)(!has && h48);
++            ch = d[i + 4];
++            setf = ft != 1u;
++        } else if (d[i + 1] == 5u && l >= 7u && as && fmt_ok && (!a->found || (a->ch == 1u && ch == 2u))) {
++            uint8_t ea = d[i + 2];
++            uint16_t mps = (uint16_t)(d[i + 4] | d[i + 5] << 8);
++            if ((ea & 0x80u) && (ea & 15u) && (d[i + 3] & 3u) == 1u && mps >= 88u && mps <= 200u) {
++                a->found = 1;
++                a->cfg = cfg;
++                a->iface = iface;
++                a->alt = alt;
++                a->ep = ea & 15u;
++                a->ch = ch;
++                a->setf = setf;
++                a->r48 = r48;
++                a->mps = mps;
++                if (ch == 2u)
++                    break;
++            }
++        }
++        i += l;
++    }
++    return a->found;
++}

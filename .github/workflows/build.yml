@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Engine tests on every push; the firmware build on request (Actions > build > Run workflow).
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      firmware:
+        description: "Build the firmware too"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine tests (ASan/UBSan)
+        run: sh tests/run_tests.sh
+  firmware:
+    if: github.event_name == 'workflow_dispatch' && inputs.firmware
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install Pillow==11.1.0
+      - name: Platform (fm1-base, felucca-bsp: pinned, patched)
+        run: sh tools/fetch_platform.sh
+      - name: JieLi toolchain and the AC79 SDK's three files
+        run: |
+          sh platform/fm1-base/tools/get_toolchain.sh "$HOME/.jieli"
+          git clone --filter=blob:none --no-checkout https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git "$HOME/fw-AC79_AIoT_SDK"
+          cd "$HOME/fw-AC79_AIoT_SDK"
+          git sparse-checkout set --no-cone /cpu/wl82/tools/uboot.boot /cpu/wl82/tools/cfg_tool.bin /cpu/wl82/tools/cfg/eq_cfg_hw.bin
+          git checkout d179b4484759423312073f5fbb232501aa491047
+      - name: Firmware
+        run: sh tools/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: murmur-firmware
+          path: |
+            app/build/*.fwsc
+            app/build/*.bin
+            app/build/firmware.json

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# murmur's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+MURMUR	murmur
+POS	position
+DENS	density
+TEXT	texture
+FDBK	feedback
+FRZ	freeze
+USB IN	USB input

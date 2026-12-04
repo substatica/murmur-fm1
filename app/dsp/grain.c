@@ -1,0 +1,358 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 murmur contributors */
+/* murmur's granular engine (grain.h). Built as an -O2 unit of the firmware (app/fm1.toml o2) and by the PC tests.
+ *
+ * Per 32-frame chunk:
+ *   1. the input, summed to mono and at 16 bits, plus the feedback (as Clouds' GranularProcessor: in += fb x
+ *      (SoftLimit(1.4 fb x cloud + in) - in), the cloud's low end taken out first, 20..120 Hz with the amount, as
+ *      KARMA's cloud.c), is recorded at the quality's rate (1/1, 1/2, 1/4: samples averaged), unless frozen;
+ *   2. the grains (cloud_dsp.c, Clouds' GranularSamplePlayer in fixed point) read the ring;
+ *   3. dry and wet are crossfaded (equal-ish power) into the output.
+ * Knob mapping after Clouds (and KARMA's port of it): DENSITY's noon is silence, the right half random grains, the
+ * left half grains at a steady rate; TEXTURE's last quarter is the full bell. */
+#include "grain.h"
+
+#include "flock.c"
+#define CL_NG GR_MAX_GRAINS
+#define CL_CAP_MIN 1u                   /* turns on cloud_dsp.c's grain cap: cl_cap, from gr_params.grains */
+static uint8_t cl_cap = CL_NG;
+#define CL_FLOCK_NEXT(pos, pan, slot) flock_next(&(pos), &(pan), (slot))   /* each grain from the flock (flock.c) */
+#include "cloud_dsp.c"
+
+#define CHUNK 32u                       /* cl_play's most */
+#define WET_GAIN 1.2f                   /* Clouds' level after the grains */
+
+static struct {
+    int16_t *ring;
+    uint32_t mask, len;
+    uint32_t w;                         /* ring samples written (the head) */
+    uint32_t filled;                    /* samples written since the ring was cleared, up to its length */
+    int32_t acc;                        /* the samples of this down-sampled one */
+    uint8_t cnt, quality;
+    cl_t cl;
+    uint32_t seed;
+    float fb[CHUNK];                    /* the last chunk's wet mono (16-bit scale): the feedback's source */
+    float fb_lp;                        /* its low end */
+    float mix_s, fb_s;                  /* smoothed */
+    int32_t in_peak, out_peak;
+} G;
+
+/* ------------------------------------------------------------ helpers --- */
+static inline int32_t clamp16(int32_t v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
+static inline float fabs_(float x) { return x < 0.0f ? -x : x; }
+
+/* SoftLimit of Clouds (stmlib): x (27 + x^2) / (27 + 9 x^2), for |x| <= 3; +-1 beyond */
+static inline float soft_limit(float x)
+{
+    float x2;
+    if (x > 3.0f)
+        return 1.0f;
+    if (x < -3.0f)
+        return -1.0f;
+    x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+/* the output's limiter: unchanged up to 0.75 of full scale (-2.5 dB), then SoftLimit's curve into the last quarter
+ * (slope 1 at the knee: no corner), never past full scale */
+static inline float out_limit(float x)
+{
+    float a = x < 0.0f ? -x : x;
+    if (a <= 0.75f)
+        return x;
+    a = 0.75f + 0.25f * soft_limit((a - 0.75f) * 4.0f);
+    return x < 0.0f ? -a : a;
+}
+
+/* -1..1 back to 24 bits (x 2^23: exact, so a dry signal comes out as it went in), full scale at most */
+static inline int32_t to24(float x)
+{
+    int32_t v = (int32_t)(x * 8388608.0f);
+    return v > 8388607 ? 8388607 : v < -8388608 ? -8388608 : v;
+}
+
+/* 2^(s / 12) in Q16 for s in semitones (-48..48), fractional: cl_ratio for the whole semitones, a short series for
+ * the rest (< 1 semitone: error < 1e-6) */
+static uint32_t ratio_q16(float s)
+{
+    int32_t whole;
+    float f, x, m;
+    if (s < -48.0f)
+        s = -48.0f;
+    if (s > 48.0f)
+        s = 48.0f;
+    whole = (int32_t)(s + 48.0f) - 48;            /* floor for s >= -48 */
+    f = s - (float)whole;                         /* 0 .. 1 */
+    x = f * 0.057762265f;                         /* f / 12 x ln 2 */
+    m = 1.0f + x * (1.0f + x * (0.5f + x * (1.0f / 6.0f)));
+    return (uint32_t)((float)cl_ratio(whole) * m + 0.5f);
+}
+
+/* SIZE's curve: 72.5^v (v 0..1), 1 .. 72.5, so 441 x it is 10 ms .. 32,000 samples (0.73 s). cloud_dsp.c keeps the
+ * grains' recent size in Q16 (C->hint: size << 16), so a grain must stay under 32,768 samples */
+#define SIZE_MAX_SAMPLES 32000
+static float size_curve(float v)
+{
+    /* 72.5^v = 2^(v log2 72.5); 2^y by whole and fraction */
+    float y = v * 6.1798f, f, m;
+    int32_t i = (int32_t)y;
+    f = y - (float)i;
+    f *= 0.69314718f;
+    m = 1.0f + f * (1.0f + f * (0.5f + f * (1.0f / 6.0f + f * (1.0f / 24.0f))));
+    return (float)(1u << (i < 0 ? 0 : i > 7 ? 7 : i)) * m;
+}
+
+static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+/* ------------------------------------------------------------- the API --- */
+void gr_defaults(gr_params_t *p)
+{
+    p->position = 0.25f;
+    p->width = 0.3f;
+    p->swirl = 0.4f;
+    p->size = 0.45f;
+    p->pitch = 0.0f;
+    p->density = 0.75f;
+    p->texture = 0.6f;
+    p->spread = 0.6f;
+    p->feedback = 0.0f;
+    p->mix = 0.6f;
+    p->freeze = 0;
+    p->quality = 0;
+    p->grains = 16;
+    p->trigger = 0;
+}
+
+static void ring_clear(void)
+{
+    uint32_t i;
+    for (i = 0; i < G.len; i++)
+        G.ring[i] = 0;
+    G.acc = 0;
+    G.cnt = 0;
+    G.filled = 0;
+}
+
+void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
+{
+    uint32_t i;
+    G.ring = ring;
+    G.len = 1u << len_log2;
+    G.mask = G.len - 1u;
+    G.w = 0;
+    G.quality = 0;
+    G.seed = seed;
+    ring_clear();
+    cl_init(&G.cl, seed);
+    flock_init(seed);
+    for (i = 0; i < CHUNK; i++)
+        G.fb[i] = 0.0f;
+    G.fb_lp = 0.0f;
+    G.mix_s = -1.0f;                              /* (taken from the first chunk's params) */
+    G.fb_s = 0.0f;
+    G.in_peak = G.out_peak = 0;
+}
+
+static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n)
+{
+    int32_t wl[CHUNK], wr[CHUNK];
+    float mono[CHUNK];
+    cl_par_t c;
+    uint32_t i, down = 1u << G.quality;
+    int32_t d, peak_in = G.in_peak, peak_out = G.out_peak;
+    float fb, lp_k, wet_g, dry_g, mix;
+
+    /* parameters, once a chunk; MIX and FEEDBACK slide (no zipper) */
+    if (G.mix_s < 0.0f)
+        G.mix_s = clamp01(p->mix);
+    G.mix_s += (clamp01(p->mix) - G.mix_s) * 0.05f;
+    G.fb_s += (clamp01(p->feedback) - G.fb_s) * 0.05f;
+    fb = G.fb_s;
+    lp_k = (20.0f + 100.0f * fb * fb) * (6.2831853f / 44100.0f);   /* the feedback's low cut: 20 .. 120 Hz */
+
+    /* 1. record: mono, 16 bits, with the feedback; at 1 / down of the rate */
+    for (i = 0; i < n; i++) {
+        int32_t l = in ? in[2u * i] : 0, r = in ? in[2u * i + 1u] : 0, a;
+        float x;
+        a = l < 0 ? -l : l;
+        if (a > peak_in)
+            peak_in = a;
+        a = r < 0 ? -r : r;
+        if (a > peak_in)
+            peak_in = a;
+        x = (float)((l >> 1) + (r >> 1)) * (1.0f / 256.0f);   /* 24-bit stereo -> 16-bit mono */
+        if (fb > 0.0001f) {
+            float s = G.fb[i], hp;
+            G.fb_lp += (s - G.fb_lp) * lp_k;
+            hp = s - G.fb_lp;
+            {
+                float y = soft_limit((x + 1.4f * fb * hp) * (1.0f / 32768.0f)) * 32768.0f;
+                x += fb * (y - x);
+            }
+        }
+        mono[i] = x;
+    }
+    if (!p->freeze) {
+        for (i = 0; i < n; i++) {
+            G.acc += (int32_t)mono[i];
+            if (++G.cnt < down)
+                continue;
+            G.ring[G.w & G.mask] = (int16_t)clamp16(G.acc / (int32_t)down);
+            G.w++;
+            if (G.filled < G.len)
+                G.filled++;
+            G.acc = 0;
+            G.cnt = 0;
+        }
+    }
+
+    /* 2. the flock moves (every FL_EVERY chunks) and the window it flies in follows POSITION and WIDTH. Until the
+     * ring is full (after power-on, or another quality), both are scaled to the part recorded so far: the grains
+     * play from the start instead of reading silence */
+    {
+        float fill = G.filled >= G.len ? 1.0f : (float)G.filled / (float)G.len;
+        F.center = clamp01(p->position) * fill;
+        F.width = clamp01(p->width) * fill;
+    }
+    if (++F.tick >= FL_EVERY) {
+        F.tick = 0;
+        flock_step(clamp01(p->swirl));
+    }
+    /* 3. the grains: Clouds' mapping (GranularProcessor::ProcessGranular, as KARMA's cloud.c); where each starts and
+     * its pan come from the flock (CL_FLOCK_NEXT) */
+    c.position = (int32_t)(F.center * 65535.0f);   /* (unused: CL_FLOCK_NEXT gives each grain its own) */
+    c.size = (int32_t)(441.0f * size_curve(clamp01(p->size)));   /* 10 ms .. 0.73 s, output samples */
+    if (c.size > SIZE_MAX_SAMPLES)
+        c.size = SIZE_MAX_SAMPLES;
+    c.ratio = ratio_q16(p->pitch);
+    d = (int32_t)(clamp01(p->density) * 65535.0f);
+    c.steady = d < 32768;
+    c.overlap = d >= 34734 ? (int32_t)(((int64_t)(d - 34734) * 138936) >> 16)
+              : d <= 30802 ? (int32_t)(((int64_t)(30802 - d) * 138936) >> 16) : 0;
+    if (c.overlap > 65536)
+        c.overlap = 65536;
+    {
+        int32_t tx = (int32_t)(clamp01(p->texture) * 65535.0f);
+        c.window = tx < 49152 ? (int32_t)(((int64_t)tx * 87359) >> 16) : 65536;
+    }
+    c.spread = (int32_t)(clamp01(p->spread) * 65535.0f);
+    c.trigger = p->trigger;
+    c.down = (uint8_t)down;
+    cl_cap = (uint8_t)(p->grains < 1u ? 1u : p->grains > CL_NG ? CL_NG : p->grains);
+    for (i = 0; i < n; i++)
+        wl[i] = wr[i] = 0;
+    cl_play(&G.cl, &c, G.ring, G.mask, G.w, wl, wr, n);
+
+    /* 4. dry / wet (1 - (1 - m)^2 and 1 - m^2: both 3/4 at noon) */
+    mix = G.mix_s;
+    wet_g = (1.0f - (1.0f - mix) * (1.0f - mix)) * WET_GAIN * 256.0f;   /* x 256: 16-bit -> 24-bit */
+    dry_g = 1.0f - mix * mix;
+    for (i = 0; i < n; i++) {
+        float wlf = (float)wl[i], wrf = (float)wr[i];
+        int32_t a, ol, orr;
+        G.fb[i] = (wlf + wrf) * (0.5f * WET_GAIN);
+        /* limited (as Clouds limits its output): grains reading the same sound add up coherently past full scale */
+        ol = to24(out_limit((wlf * wet_g + (in ? (float)in[2u * i] * dry_g : 0.0f)) * (1.0f / 8388608.0f)));
+        orr = to24(out_limit((wrf * wet_g + (in ? (float)in[2u * i + 1u] * dry_g : 0.0f)) * (1.0f / 8388608.0f)));
+        out[2u * i] = ol;
+        out[2u * i + 1u] = orr;
+        a = (int32_t)(fabs_(wlf) > fabs_(wrf) ? fabs_(wlf) : fabs_(wrf)) << 8;
+        if (a > peak_out)
+            peak_out = a;
+    }
+    for (; i < CHUNK; i++)
+        G.fb[i] = 0.0f;
+    G.in_peak = peak_in;
+    G.out_peak = peak_out;
+}
+
+void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n)
+{
+    uint32_t q = p->quality < GR_QUALITIES ? p->quality : GR_QUALITIES - 1u;
+    if (q != G.quality) {                         /* another rate: what the ring held no longer reads right */
+        G.quality = (uint8_t)q;
+        ring_clear();
+        cl_init(&G.cl, G.seed += 0x9E3779B9u);
+    }
+    while (n) {
+        uint32_t k = n < CHUNK ? n : CHUNK;
+        chunk(p, in, out, k);
+        if (in)
+            in += 2u * k;
+        out += 2u * k;
+        n -= k;
+        if (p->trigger) {                         /* one grain per call, in its first chunk */
+            static gr_params_t once;
+            once = *p;
+            once.trigger = 0;
+            p = &once;
+        }
+    }
+}
+
+uint32_t gr_flock(gr_bird_t *b, uint32_t max)
+{
+    uint32_t i, s, singing = 0;
+    for (s = 0; s < CL_NG; s++)                   /* the birds whose grains sound now */
+        if (G.cl.g[s].on && F.of_slot[s] < 32u)
+            singing |= 1u << F.of_slot[s];
+    for (i = 0; i < FL_N && i < max; i++) {
+        float y = F.b[i].y < -1.0f ? -1.0f : F.b[i].y > 1.0f ? 1.0f : F.b[i].y;
+        b[i].pos = (uint16_t)(flock_pos(&F.b[i]) * 65535.0f);
+        b[i].pan = (int16_t)(y * 32767.0f);
+        b[i].singing = (uint8_t)(singing >> i & 1u);
+    }
+    return i;
+}
+
+void gr_stats(gr_stats_t *s)
+{
+    uint32_t i, on = 0;
+    for (i = 0; i < CL_NG; i++)
+        on += G.cl.g[i].on;
+    s->in_peak = G.in_peak;
+    s->out_peak = G.out_peak;
+    G.in_peak = G.out_peak = 0;
+    s->active = on;
+    s->head = G.w;
+    s->ring_len = G.len;
+    s->seconds_x100 = (uint32_t)(((uint64_t)G.len << G.quality) * 100u / 44100u);
+    s->fill_q16 = (uint32_t)(((uint64_t)G.filled << 16) / G.len);
+}
+
+uint32_t gr_grain_ages(uint16_t *age, uint32_t max)
+{
+    uint32_t i, k = 0, w = G.w;
+    for (i = 0; i < CL_NG && k < max; i++) {
+        const cl_grain_t *g = &G.cl.g[i];
+        uint32_t at, back;
+        if (!g->on)
+            continue;
+        at = g->first + (g->ph >> 16);
+        back = (w - at) & G.mask;
+        age[k++] = (uint16_t)(((uint64_t)back * 65535u) >> (31u - __builtin_clz(G.len)));
+    }
+    return k;
+}
+
+void gr_span(uint32_t ago_lo, uint32_t ago_hi, int16_t *mn, int16_t *mx)
+{
+    uint32_t w = G.w, a, step;
+    int32_t vmin = 32767, vmax = -32768;
+    if (ago_hi > G.len)
+        ago_hi = G.len;
+    if (ago_lo >= ago_hi) {
+        *mn = *mx = 0;
+        return;
+    }
+    step = (ago_hi - ago_lo) / 64u + 1u;          /* at most 64 reads a span: the main loop stays quick */
+    for (a = ago_lo; a < ago_hi; a += step) {
+        int32_t v = G.ring[(w - 1u - a) & G.mask];
+        if (v < vmin)
+            vmin = v;
+        if (v > vmax)
+            vmax = v;
+    }
+    *mn = (int16_t)vmin;
+    *mx = (int16_t)vmax;
+}

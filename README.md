@@ -2,38 +2,60 @@
 
 Live granular firmware for the M-VAVE FM-1.
 
-murmur turns the FM-1 into a granular processor. A class-compliant USB audio interface plugged into the FM-1's USB-C
-port (USB host mode) feeds a continuously recording buffer, and a cloud of grains reads from it, played from the
-FM-1's keys and knobs.
+Sound comes into the FM-1 over USB, either from a class-compliant USB audio interface plugged into it (USB host
+mode) or from a computer playing into it. murmur records the last few seconds into a buffer, and a flock of grains
+wheels through a window of it like a murmuration of starlings. Where each grain reads, and where it sits in the
+stereo field, follow the flock. The screen shows the buffer with the flock flying over it.
 
-**Status:** pre-alpha, nothing builds yet. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture and the plan.
+![The flock over the buffer: oldest sound left, now right; amber birds are sounding a grain](docs/img/murmuration.gif)
+
+*The engine's flock, traced by `tests/render` (SWIRL 0.6, WIDTH 0.3): x is where in the buffer a grain reads, y is
+its stereo position, amber birds are sounding a grain.*
+
+**Status:** pre-alpha. The engine is tested on a PC. The firmware is written but has **not yet been built or run
+on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Hardware you need
 
 - An M-VAVE FM-1.
-- A class-compliant USB audio interface (USB Audio Class 1.0, 16 bit, 44.1 or 48 kHz, 1 or 2 inputs).
-- Power for the interface. **The FM-1 does not power its USB port**, so the interface needs its own supply, or a
-  powered USB hub between the two.
+- For live input on its own: a class-compliant USB audio interface (USB Audio Class 1.0, 16-bit, 44.1 or 48 kHz,
+  1 or 2 inputs), with its own power or behind a powered USB hub. **The FM-1 does not power its USB port.**
+- Or a computer: in normal (device) mode the FM-1 appears as a USB sound card, and what the computer plays into it
+  is murmur's input.
+
+## Playing it
+
+HOME switches the USB port to host mode for an interface (it always starts in device mode, so updates keep
+working). K1–K4 play the page's parameters; EDIT changes page (GRAIN, FLOCK, OUT). ALGO is POSITION and PRESET is
+SWIRL on any page. REC freezes the buffer, PLAY fires a grain, and the keys transpose the grains. Full list:
+[docs/DESIGN.md §5](docs/DESIGN.md#5-controls-and-screen).
+
+## Building
+
+```sh
+sh tests/run_tests.sh        # engine tests (any Linux/WSL with a C compiler)
+sh tools/build.sh            # firmware: app/build/MURMUR.fwsc (Linux x86-64 / WSL; see the script for the toolchain)
+```
+
+`tools/fetch_platform.sh` downloads fm1-base and felucca-bsp at pinned commits into `platform/` and applies
+`patches/`. GitHub Actions runs the tests on every push; run the **build** workflow by hand to build the firmware.
+Install a `.fwsc` with fm1-base's installer (`python3 platform/fm1-base/tools/fm1_install.py app/build/MURMUR.fwsc`).
 
 ## Credits
 
-murmur builds on the bare-metal FM-1 work of the community firmware scene:
+- [fm1-base](https://github.com/charlesvestal/fm1-base) (Charles Vestal) and
+  [felucca-bsp](https://github.com/hugelton/felucca-bsp) (Leo Kuroshita, Hügelton Instruments): the platform. Its USB
+  host comes from [Melodee](https://github.com/keremimo/melodee) (Kerem Kilic; enumeration by Adrien Tibi,
+  Recursive Field Instruments).
+- [JIANT FM](https://github.com/juanjiant-bit/JIANT) (Juan Ignacio Antonucci): USB host audio-interface input, ported
+  into murmur's platform patch.
+- [Clouds](https://github.com/pichenettes/eurorack) by Emilie Gillet (MIT): the granular player, by way of
+  [KARMA](https://github.com/eatyourgreensstudio-dotcom/karma-fm1)'s fixed-point port. Not affiliated with or
+  endorsed by Mutable Instruments.
+- The flock follows Craig Reynolds' boids (1987).
 
-- [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (Hügelton Instruments): the bare-metal HAL, boot,
-  update loader and build tooling.
-- [JIANT FM / JIANT BYTE](https://github.com/juanjiant-bit/JIANT-BYTE) by Juan Ignacio Antonucci (Juan Jiant): USB
-  audio-interface input in host mode, sample-rate conversion, many HAL refinements.
-- [Melodee](https://github.com/keremimo/melodee) by Kerem Kilic: USB host enumeration, with contributions by
-  recursivefieldinstruments.
-
-- [KARMA](https://github.com/eatyourgreensstudio-dotcom/karma-fm1): the fixed-point port of Clouds' granular player
-  (`cloud_dsp.c`) and its CPU-overload handling on the FM-1.
-- [Clouds](https://github.com/pichenettes/eurorack) by Emilie Gillet (MIT): the granular player, diffuser and reverb
-  designs. Not affiliated with or endorsed by Mutable Instruments.
-
-Each imported file keeps its original copyright header. The full source and license log is
-[docs/SOURCES.md](docs/SOURCES.md).
+The full source and licence log is [docs/SOURCES.md](docs/SOURCES.md).
 
 ## License
 
-GPL-3.0-only (see [LICENSE](LICENSE)), as required by the upstream code.
+GPL-3.0-only (see [LICENSE](LICENSE)).

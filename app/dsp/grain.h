@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 murmur contributors */
+/* murmur's granular engine: portable C, no hardware. The firmware (app/app.c) and the PC tests (tests/) build the
+ * same file. One engine per program (its state is static in grain.c).
+ *
+ * The input is recorded, mono, into a ring the caller owns (int16, a power of two long). A cloud of grains reads
+ * it back: Clouds' granular player (Emilie Gillet, MIT), in fixed point as ported by KARMA (cloud_dsp.c). Where each
+ * grain reads and where it sits in stereo comes from a murmuration, a flock of birds wheeling inside the selected
+ * window of the buffer (flock.c).
+ *
+ * Audio is 24-bit stereo, interleaved (L, R), at 44.1 kHz, as the FM-1's platform hands it over. */
+#pragma once
+#include <stdint.h>
+
+#define GR_MAX_GRAINS 24u          /* compiled-in maximum; gr_params.grains caps it at run time */
+#define GR_QUALITIES 3u            /* buffer rate: full, 1/2, 1/4 (the length doubles each step) */
+
+typedef struct {
+    float position;   /* 0..1: the centre of the window the flock flies in, how far back in the buffer (0 = now) */
+    float width;      /* 0..1: the window's width, as a share of the buffer (0: every grain at POSITION) */
+    float swirl;      /* 0..1: the flock's energy: 0 still, 1 fast and restless (flock.c) */
+    float size;       /* 0..1: grain length, 10 ms .. 0.73 s, exponential */
+    float pitch;      /* semitones, -48..+48 (knob + keys), fractional allowed */
+    float density;    /* 0..1: 0.5 = no new grains; above: more at random times; below: more at a steady rate */
+    float texture;    /* 0..1: grain window, clicky slab .. triangle .. smooth bell */
+    float spread;     /* 0..1: random stereo placement */
+    float feedback;   /* 0..1: the cloud written back into the buffer (soft-limited, low end removed) */
+    float mix;        /* 0..1: dry .. wet */
+    uint8_t freeze;   /* 1: the buffer stops recording; the grains play what it holds */
+    uint8_t quality;  /* 0..GR_QUALITIES-1: the buffer's rate, full / half / quarter */
+    uint8_t grains;   /* grains at once at most, 1..GR_MAX_GRAINS (CPU) */
+    uint8_t trigger;  /* 1: one grain now (cleared by the caller after a gr_process) */
+} gr_params_t;
+
+typedef struct {
+    int32_t in_peak;    /* the input's peak since the last gr_stats, 24-bit */
+    int32_t out_peak;   /* the wet signal's */
+    uint32_t active;    /* grains sounding */
+    uint32_t head;      /* the record head, ring samples */
+    uint32_t ring_len;  /* ring samples */
+    uint32_t seconds_x100;   /* the buffer's length at this quality, in 1/100 s */
+    uint32_t fill_q16;  /* how much of the buffer has been recorded since it was cleared, 0..65536 (the window
+                         * is scaled by it until the buffer is full) */
+} gr_stats_t;
+
+/* ring: len = 1 << len_log2 int16 samples, owned by the caller, zeroed here. seed: the grains' randomness */
+void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed);
+/* in: n stereo frames of input (NULL: silence); out: n stereo frames written (dry/wet mix). Any n. In the audio
+ * interrupt on the FM-1. Params are read once per 32-frame chunk */
+void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n);
+/* statistics for the UI (peaks reset on read). Main loop; values may be one block old */
+void gr_stats(gr_stats_t *s);
+/* where each sounding grain reads, as a fraction of the ring behind the head (0 = newest, 65535 = oldest);
+ * returns how many were written (at most max). For the screen */
+uint32_t gr_grain_ages(uint16_t *age, uint32_t max);
+/* the flock, for the screen: each bird's place in the buffer (0 = newest .. 65535 = oldest, as POSITION), its
+ * stereo place (-32768 left .. 32767 right), and 1 when a grain started from it is sounding now. Returns the count */
+typedef struct {
+    uint16_t pos;
+    int16_t pan;
+    uint8_t singing;
+} gr_bird_t;
+uint32_t gr_flock(gr_bird_t *b, uint32_t max);
+/* the ring's samples between ago_lo and ago_hi samples behind the head: min and max (for drawing the buffer) */
+void gr_span(uint32_t ago_lo, uint32_t ago_hi, int16_t *mn, int16_t *mx);
+/* the parameters' defaults */
+void gr_defaults(gr_params_t *p);

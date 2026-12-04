@@ -1,0 +1,270 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 murmur contributors */
+/* Tests of murmur's engine (app/dsp/grain.c) on a PC: run by tests/run_tests.sh. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "grain.h"
+
+#define RING_LOG2 17u
+#define SR 44100u
+#define PI_D 3.14159265358979323846
+static int16_t ring[1u << RING_LOG2];
+static int failures;
+
+#define CHECK(cond, ...)                                                                                              \
+    do {                                                                                                              \
+        if (!(cond)) {                                                                                                \
+            failures++;                                                                                               \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                               \
+            printf(__VA_ARGS__);                                                                                      \
+            printf("\n");                                                                                             \
+        }                                                                                                             \
+    } while (0)
+
+/* a 220 Hz sine at -6 dB, 24-bit stereo, frame t */
+static void sine(int32_t *lr, uint32_t t0, uint32_t n)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        int32_t v = (int32_t)(4194303.0 * sin(2.0 * PI_D * 220.0 * (double)(t0 + i) / SR));
+        lr[2u * i] = lr[2u * i + 1u] = v;
+    }
+}
+
+/* run seconds of input (sine or silence) through the engine; returns the output's RMS (24-bit units) over the
+ * last `measure` seconds; hash: a running hash of every output sample */
+static double run(gr_params_t *p, double seconds, int with_sine, double measure, uint32_t *hash, uint32_t *t)
+{
+    static int32_t in[512], out[512];
+    uint32_t n = (uint32_t)(seconds * SR), i, k, from = n - (uint32_t)(measure * SR);
+    double acc = 0.0;
+    uint32_t cnt = 0;
+    for (i = 0; i < n; i += 256u) {
+        uint32_t m = n - i < 256u ? n - i : 256u;
+        if (with_sine)
+            sine(in, *t, m);
+        gr_process(p, with_sine ? in : NULL, out, m);
+        *t += m;
+        for (k = 0; k < 2u * m; k++) {
+            CHECK(out[k] > -16777216 && out[k] < 16777216, "sample %d out of range", out[k]);
+            if (hash)
+                *hash = (*hash ^ (uint32_t)out[k]) * 16777619u;
+            if (i + k / 2u >= from) {
+                acc += (double)out[k] * (double)out[k];
+                cnt++;
+            }
+        }
+    }
+    return cnt ? sqrt(acc / cnt) : 0.0;
+}
+
+static void test_silence(void)
+{
+    gr_params_t p;
+    uint32_t t = 0;
+    double rms;
+    gr_defaults(&p);
+    gr_init(ring, RING_LOG2, 1);
+    p.feedback = 0.8f;
+    rms = run(&p, 2.0, 0, 2.0, 0, &t);
+    CHECK(rms == 0.0, "silence in, %f RMS out", rms);
+}
+
+static void test_dry(void)
+{
+    static int32_t in[512], out[512];
+    gr_params_t p;
+    uint32_t i, k, bad = 0;
+    gr_defaults(&p);
+    p.mix = 0.0f;
+    gr_init(ring, RING_LOG2, 1);
+    for (i = 0; i < SR; i += 256u) {
+        sine(in, i, 256);
+        gr_process(&p, in, out, 256);
+        for (k = 0; k < 512u; k++)
+            bad += out[k] != in[k];
+    }
+    CHECK(bad == 0, "mix 0: %u samples differ from the input", bad);
+}
+
+static void test_wet_and_freeze(void)
+{
+    gr_params_t p;
+    uint32_t t = 0;
+    double wet, frozen, unfrozen;
+    gr_defaults(&p);
+    p.mix = 1.0f;
+    gr_init(ring, RING_LOG2, 7);
+    wet = run(&p, 3.0, 1, 1.0, 0, &t);
+    CHECK(wet > 100000.0, "sine in, wet RMS only %f", wet);
+    p.freeze = 1;                             /* frozen: silence in, the grains still play the sine */
+    frozen = run(&p, 2.0, 0, 1.0, 0, &t);
+    CHECK(frozen > wet * 0.25, "frozen: RMS %f (wet was %f)", frozen, wet);
+    p.freeze = 0;                             /* recording again: silence fills the buffer, the cloud fades */
+    unfrozen = run(&p, 4.0, 0, 0.5, 0, &t);
+    CHECK(unfrozen < 1000.0, "unfrozen on silence: RMS %f after the buffer refilled", unfrozen);
+}
+
+static void test_no_grains_at_noon(void)
+{
+    gr_params_t p;
+    uint32_t t = 0;
+    double rms;
+    gr_defaults(&p);
+    p.mix = 1.0f;
+    p.density = 0.5f;                         /* noon: none */
+    gr_init(ring, RING_LOG2, 3);
+    rms = run(&p, 2.0, 1, 1.0, 0, &t);
+    CHECK(rms == 0.0, "density at noon: %f RMS of grains", rms);
+}
+
+static void test_deterministic(void)
+{
+    gr_params_t p;
+    uint32_t h1 = 2166136261u, h2 = 2166136261u, t = 0;
+    gr_defaults(&p);
+    gr_init(ring, RING_LOG2, 42);
+    run(&p, 1.5, 1, 1.0, &h1, &t);
+    t = 0;
+    gr_init(ring, RING_LOG2, 42);
+    run(&p, 1.5, 1, 1.0, &h2, &t);
+    CHECK(h1 == h2, "same seed, different output (%08x %08x)", h1, h2);
+}
+
+/* the flock stays inside its window and moves when it should */
+static void test_flock(void)
+{
+    gr_params_t p;
+    gr_bird_t a[GR_MAX_GRAINS], b[GR_MAX_GRAINS];
+    uint32_t t = 0, i, n, moved = 0, outside = 0;
+    gr_defaults(&p);
+    p.position = 0.5f;
+    p.width = 0.2f;
+    p.swirl = 0.8f;
+    gr_init(ring, RING_LOG2, 5);
+    run(&p, 3.2, 1, 0.5, 0, &t);              /* (past the buffer's 2.97 s: the window is no longer scaled to it) */
+    n = gr_flock(a, GR_MAX_GRAINS);
+    CHECK(n == GR_MAX_GRAINS, "%u birds", n);
+    for (i = 0; i < n; i++) {
+        double pos = a[i].pos / 65535.0;
+        outside += pos < 0.399 || pos > 0.601;
+    }
+    CHECK(outside == 0, "%u birds outside the window 0.4..0.6", outside);
+    run(&p, 0.3, 1, 0.1, 0, &t);
+    gr_flock(b, GR_MAX_GRAINS);
+    for (i = 0; i < n; i++)
+        moved += a[i].pos != b[i].pos || a[i].pan != b[i].pan;
+    CHECK(moved > n / 2u, "swirl 0.8: only %u of %u birds moved", moved, n);
+
+    p.swirl = 0.0f;                           /* still */
+    gr_flock(a, GR_MAX_GRAINS);
+    run(&p, 0.5, 1, 0.1, 0, &t);
+    gr_flock(b, GR_MAX_GRAINS);
+    moved = 0;
+    for (i = 0; i < n; i++)
+        moved += a[i].pos != b[i].pos || a[i].pan != b[i].pan;
+    CHECK(moved == 0, "swirl 0: %u birds moved", moved);
+
+    p.width = 0.0f;                           /* no window: every bird at POSITION */
+    run(&p, 0.1, 1, 0.05, 0, &t);
+    gr_flock(a, GR_MAX_GRAINS);
+    for (i = 0, outside = 0; i < n; i++)
+        outside += abs((int)a[i].pos - 32767) > 2;
+    CHECK(outside == 0, "width 0: %u birds away from POSITION", outside);
+}
+
+/* the birds that sing are the ones the grains came from: some sing while grains sound */
+static void test_singing(void)
+{
+    gr_params_t p;
+    gr_bird_t b[GR_MAX_GRAINS];
+    gr_stats_t s;
+    uint32_t t = 0, i, n, singing = 0;
+    gr_defaults(&p);
+    p.density = 0.9f;
+    gr_init(ring, RING_LOG2, 9);
+    run(&p, 2.0, 1, 0.5, 0, &t);
+    n = gr_flock(b, GR_MAX_GRAINS);
+    gr_stats(&s);
+    for (i = 0; i < n; i++)
+        singing += b[i].singing;
+    CHECK(s.active > 0, "no grains sounding at density 0.9");
+    CHECK(singing > 0 && singing <= s.active, "%u birds singing, %u grains sounding", singing, s.active);
+}
+
+static void test_quality(void)
+{
+    gr_params_t p;
+    gr_stats_t s;
+    uint32_t t = 0, q;
+    for (q = 0; q < GR_QUALITIES; q++) {
+        gr_defaults(&p);
+        p.quality = (uint8_t)q;
+        p.mix = 1.0f;
+        gr_init(ring, RING_LOG2, 11);
+        double rms = run(&p, 2.0, 1, 1.0, 0, &t);
+        gr_stats(&s);
+        CHECK(rms > 50000.0, "quality %u: wet RMS %f", q, rms);
+        CHECK(s.seconds_x100 >= (297u << q) - 1u && s.seconds_x100 <= (297u << q) + 2u, "quality %u: %u/100 s", q,
+              s.seconds_x100);
+    }
+}
+
+/* straight after power-on the buffer is mostly empty: the grains still sound within the first half second */
+static void test_sound_from_the_start(void)
+{
+    gr_params_t p;
+    uint32_t t = 0, q;
+    for (q = 0; q < GR_QUALITIES; q++) {
+        gr_defaults(&p);
+        p.quality = (uint8_t)q;
+        p.position = 0.9f;                    /* far back: the oldest part, not yet recorded */
+        p.mix = 1.0f;
+        gr_init(ring, RING_LOG2, 17);
+        double rms = run(&p, 0.6, 1, 0.3, 0, &t);
+        CHECK(rms > 50000.0, "quality %u, 0.6 s after start: wet RMS %f", q, rms);
+    }
+}
+
+static void test_pitch_and_feedback_stay_finite(void)
+{
+    gr_params_t p;
+    uint32_t t = 0;
+    double rms;
+    float pitches[] = {-48.0f, -12.5f, 0.0f, 7.25f, 24.0f, 48.0f};
+    uint32_t i;
+    for (i = 0; i < sizeof pitches / sizeof pitches[0]; i++) {
+        gr_defaults(&p);
+        p.pitch = pitches[i];
+        p.feedback = 1.0f;
+        p.mix = 1.0f;
+        p.size = 1.0f;
+        p.density = 1.0f;
+        p.grains = GR_MAX_GRAINS;
+        gr_init(ring, RING_LOG2, 13);
+        rms = run(&p, 2.0, 1, 1.0, 0, &t);
+        CHECK(rms == rms && rms < 8388608.0, "pitch %.2f, feedback 1: RMS %f", pitches[i], rms);
+    }
+}
+
+int main(void)
+{
+    test_silence();
+    test_dry();
+    test_wet_and_freeze();
+    test_no_grains_at_noon();
+    test_deterministic();
+    test_flock();
+    test_singing();
+    test_quality();
+    test_sound_from_the_start();
+    test_pitch_and_feedback_stay_finite();
+    if (failures) {
+        printf("grain_test: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("grain_test: all passed\n");
+    return 0;
+}

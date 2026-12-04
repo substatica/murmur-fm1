@@ -1,166 +1,138 @@
 # murmur design
 
-Research notes as of 2026-12-04, plus the plan. The upstream commits referenced here are pinned below.
+How murmur is built, and why. Sources and licences: [SOURCES.md](SOURCES.md).
 
 ## 1. Platform facts
 
 | | |
 | --- | --- |
-| SoC | JieLi AC79 family (WL82), dual-core pi32v2, 360 MHz stock (320 MHz is JieLi's rated clock; JIANT offers the switch) |
-| RAM | ~512 KiB on-chip SRAM (`0x01C00000..0x01C80000`). **No PSRAM.** |
-| Flash | XIP from `0x02000120`, app slot ~584 KiB (`0x8EA90`) in JIANT's map |
-| Audio out | I2S at ~44,117.6 Hz (not locked to USB's 44,100). The engine runs at nominal 44.1 kHz. |
-| Toolchain | JieLi clang 4.0.1 for pi32v2, **Linux x86-64 only** (`tools/get_toolchain.sh` in JIANT). We build in WSL Ubuntu locally and in GitHub Actions (ubuntu-24.04), as JIANT's CI does. |
-| Packaging | `.fwsc` = app + update loader + 3 files from the JieLi AC79 SDK (Apache-2.0, `AC79NN_SDK_V1.2.1`) |
+| SoC | JieLi AC79 family (WL82), dual-core pi32v2 with a single-precision FPU |
+| RAM | about 512 KiB of on-chip SRAM. **No PSRAM.** fm1-base gives an app a 336 KiB pool (`.pool`) plus 96 KiB of RAM |
+| Audio | I2S at about 44,117.6 Hz (not locked to USB's 44,100). The app renders 256-frame blocks of 24-bit stereo |
+| Toolchain | JieLi clang 4.0.1 for pi32v2, **Linux x86-64 only**: WSL Ubuntu locally, GitHub Actions in CI |
+| Package | `.fwsc` = app + update loader + 3 files of JieLi's AC79 SDK (Apache-2.0). Identity `FM-1_6800` (dev), `FM-1_68XXYYZZ` (releases) |
 
-The official `m-vave/fm1_open` SDK (Windows toolchain 2.5.3, binary engine `libfm1_engine.a`) has **no USB host
-support**, so we do not use it as the base.
+## 2. The base: fm1-base on felucca-bsp
 
-## 2. Where USB host audio input comes from
+murmur is an **app on [fm1-base](https://github.com/charlesvestal/fm1-base)** (MPL-2.0), which runs on
+[felucca-bsp](https://github.com/hugelton/felucca-bsp) (MPL-2.0). fm1-base provides the screen, fonts, panel,
+LEDs, audio, MIDI, settings storage, USB device and host, the update loader, and the build/package/install tools.
+murmur's code is `app/` (the template's layout: `fm1.toml`, `app.h`, `app.c`, plus `dsp/`).
 
-- **Melodee** (`keremimo/melodee`, `firmware/src/usb_host.c`): USB host enumeration for USB-MIDI keyboards (enumeration
-  originally contributed by recursivefieldinstruments). Register sequences follow the AC79 SDK's USB0 host code.
-- **JIANT FM V10.41** took Melodee's `usb_host.c`, made it input-only, and in **V10.53** added the audio-interface path:
-  a UAC1 isochronous IN endpoint polled every frame, 16-bit, 1 or 2 channels, 44.1 kHz (48 kHz since V10.57, converted
-  by a polyphase FIR, `uac_fir.h`). Packets go into the same ring as the "USB IN+OUT" device-mode input (`uin`), which
-  `audio.c` drains with a fill-tracking linear interpolator. That interpolator absorbs the drift between the
-  interface's clock and the FM-1's I2S clock.
-- In JIANT, the host code lives in the **Bluetooth flash segment** (`.btapp.text`) only because JIANT's app slot is
-  full. A lean murmur build can link it into the app slot normally.
-- **JIANT BYTE** (`juanjiant-bit/JIANT-BYTE`) carries the same code in `firmware/src/usb_host.c` (527 lines) plus
-  `usb_host_desc.h` (155 lines). This is our reference copy.
+- The platform is **not vendored**. `tools/fetch_platform.sh` downloads both at pinned commits into `platform/`
+  (git-ignored) and applies `patches/`. Upstream updates are a deliberate change of the pins.
+- fm1-base's USB host was MIDI-only. **`patches/bsp/0001-usb-host-audio-interface-input.patch`** adds class-compliant
+  audio interfaces, ported from JIANT FM V10.53/V10.57:
+  - `usb_host_desc.h`: `uh_parse_uac` finds a UAC1 capture stream (PCM, 16-bit, mono or stereo, 44.1 kHz or 48 kHz).
+  - `usb_host.c`: `uh_probe_audio` sets the configuration and alternate setting and the sample rate (SET_CUR via
+    `uh_ctl_out`). `uh_start_ep` points EP1's DMA at the audio packet buffer, polled every frame. `uh_poll` copies
+    each packet into the **same ring the computer's audio uses in device mode** (`uo_ring`); mono is doubled to stereo.
+  - `usb.c`: `uac_play` (which drains that ring with a drift-tracking resampler) also runs while the host streams
+    (`uh_aud_on`), at a 48/44.1 step for 48 kHz interfaces.
+  - An interface that has MIDI as well is taken as an audio input: the host has one IN endpoint.
+- Because the audio arrives on the computer's path, fm1-base's **`APP_USB_ROUTE`** hands it to the app unchanged
+  (`plat_usb_audio_in()` during `app_render`). Either source works: an interface in host mode, or a computer in
+  device mode.
+- `patches/fm1-base/0001-usbh-msg-audio.patch` adds `USBH_MSG_AUDIO` to `plat.h`.
 
-Behaviour to keep from upstream:
+Behaviour kept from upstream:
 
-- **Power-on is always USB device mode.** Host mode is a runtime choice and is never saved, so the web installer and
-  update path always work and a bad state can't lock the user out of reflashing. This is a hard invariant for murmur.
+- **Power-on is always USB device mode.** Host mode is HOME, at run time, and never saved, so the installer and
+  updates always work. This is a hard invariant.
 - While host mode is on there is no USB connection to a computer.
-- The FM-1 does not drive VBUS: the interface needs its own power or a powered hub.
+- The FM-1 does not power its USB port: the interface needs its own supply or a powered hub.
 
-## 3. Memory budget for the grain buffer
+## 3. Memory
 
-With no PSRAM, the live buffer is the dominant RAM cost. A lean build (no sequencer, songs, multiple engines or large
-UI canvases) should free roughly **256 KiB** for it:
+| What | Size | Where |
+| --- | --- | --- |
+| Grain buffer: 131,072 int16 samples, mono | 256 KiB | pool |
+| Drawing canvas (240 × 80 px, RGB565) | 37.5 KiB | pool |
+| fm1-base's USB input block, misc. | ~2 KiB | pool |
+| Engine state (24 grains, 24 birds, feedback line) | ~2 KiB | RAM |
 
-| Buffer format (256 KiB) | Length at 44.1 kHz |
-| --- | --- |
-| 16-bit stereo | ~1.5 s |
-| 16-bit mono | ~3.0 s |
-| 8-bit µ-law stereo | ~3.0 s |
-| 8-bit µ-law mono | ~5.9 s |
+The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
+LOFI 11.9 s (fours). Changing quality clears the buffer. Until the buffer is full (after power-on or a quality
+change), POSITION and WIDTH are scaled to the part recorded so far, so the grains never read silence.
 
-So we plan selectable **quality modes** (resolution against length), a well-known approach for hardware granular
-processors with small RAM. Freezing a capture to flash (as zp12 does for samples) is a later feature.
+## 4. The engine (`app/dsp`)
 
-JIANT's own `eng_grain.c` granulates live input with an 8 s history, but it is compiled only for host ports
-(`FELUCCA_HOST_POWER`: emulator, Android), not for the FM-1 itself. That fits the budget above.
-
-For comparison, KARMA's CLOUD (on the device) records mono 8-bit µ-law at 22.05 kHz into 64 KiB (1.49 s), sharing
-the ring with another effect because KARMA is full. murmur has nothing else competing for RAM, so it can afford 4×
-that.
-
-## 3b. Engine starting point: Clouds' granular player
-
-Sources and licenses: [SOURCES.md](SOURCES.md) #5, #6.
-
-- **Start from KARMA's `cloud_dsp.c`** (MIT, Emilie Gillet; fixed-point port of Clouds' `GranularSamplePlayer`). It
-  already runs on the FM-1 in the audio ISR with 16 grains, and has a measured overload behaviour (grain cap that
-  sheds under load and recovers). It plugs in over a ring through `CL_RING_T` / `CL_RD`, so 16-bit and µ-law storage
-  are both just a macro.
-- **Upgrade it toward the original** where the budget allows, checking each step against the float reference
-  (`pichenettes/eurorack` `clouds/dsp`, built on the host as KARMA's `tests/cloud_ref` does):
-  more grains (24–32, one more core if needed), Hermite reads, stereo recording, full rate (44.1 kHz) in the
-  high-quality modes.
-- **Add what KARMA left out**, all MIT in Clouds: the diffuser (`fx/diffuser.h`), the reverb (`fx/reverb.h`), and
-  possibly the WSOLA pitch-shifter / looping-delay modes later.
-- **murmur's own additions** (ideas from JIANT `eng_grain.c` and GrainBrick's public feature list; no code from
-  GrainBrick): playhead travel modes (forward / reverse / ping-pong / random / key-picked position), grain pitch
-  played from the keys with scale quantise, shimmer feedback (octave-shifted grains fed back), and grains synced to
-  MIDI clock.
-
-## 4. Architecture
+Portable C with no hardware access, built as an -O2 unit of the firmware and by the PC tests.
 
 ```
-USB interface ─(iso IN, 1 kHz frames)─► usb_host.c ─► uin ring ─► drift interpolator ─┐
-                                                                                        ▼
-                                              record head ─► circular grain buffer (SRAM, quality mode)
-                                                                                        │
-keys / knobs / MIDI ─► params (smoothed) ─► grain scheduler ─► grain voices (N) ◄───────┘
-                                                                     │
-                                       feedback ◄─ mix ◄─ window × interp read, pan
-                                                    │
-                                                    ▼
-                                    dry/wet ─► (diffuser / reverb) ─► I2S out
+input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record at 1/1, 1/2 or 1/4 rate ─► ring (256 KiB)
+                                                  ▲                                            │
+                                          soft-limited, low end cut               grains read it (cloud_dsp.c)
+                                                  │                                            │
+                                              wet mono ◄── 24 grain voices ◄── each started from the next bird
+                                                                │                          of the flock (flock.c)
+                                     dry/wet crossfade ─► limiter ─► MASTER ─► out
 ```
 
-- **Core 0**: audio ISR block render (record, grain voices, mix), UI and USB main loop.
-- **Core 1**: available (as in JIANT) to split grain voices if the CPU budget demands it.
-- **Grain voice**: start position, playback rate (pitch), window phase, direction, pan. Window from a LUT (Hann /
-  triangle / tukey / percussive). Read with linear interpolation (cubic if the budget allows).
-- **Scheduler**: density (grains per second, or synced to MIDI clock), random jitter on onset, position and pitch.
+- **Grains**: `cloud_dsp.c` is Mutable Instruments Clouds' granular player in fixed point, as KARMA ported it (MIT).
+  Up to 24 grains (GRAINS caps it at run time, default 16). It keeps Clouds' scheduling: DENSITY's noon is silence,
+  the right half random grains, the left half grains at a steady rate. TEXTURE morphs the window from a clicky slab,
+  through a triangle, to a bell. SIZE runs 10 ms to 0.73 s (Clouds' fixed-point limit is just under 32,768 samples).
+- **The murmuration** (`flock.c`): 24 birds, one per grain slot, fly in a 2-D space: x across the selected window of
+  the buffer (POSITION ± WIDTH/2), y across the stereo field (scaled by SPREAD). Each new grain takes the next bird in
+  turn, so its start position and pan come from where that bird is. The birds follow Reynolds' boids rules
+  (cohesion, alignment, separation), plus a wandering attractor, a turning force that makes the flock wheel, soft
+  walls and a little noise. **SWIRL** scales the forces and top speed: 0 freezes the flock's shape, 1 makes it fast
+  and restless. The weights were tuned by eye on `tests/render`'s flock trace into a loose, wheeling sheet that
+  stretches and compresses. Cost: one update per 128 frames (~344 Hz), O(n²) separation over 24 birds.
+- **Feedback** follows Clouds: `in += fb × (SoftLimit(1.4 × fb × cloud + in) − in)`, with the cloud's low end cut
+  first (20–120 Hz, rising with the amount, as KARMA does).
+- **Output**: dry and wet crossfade (`1 − (1 − m)²` / `1 − m²`, both 3/4 at noon), then a limiter that is
+  transparent below −2.5 dB, because grains reading the same sound add up coherently.
+- **Pitch**: −48 … +48 semitones (PITCH knob + keys/MIDI), fractional, read at the grain's start.
 
-### Controls (first pass, to refine on hardware)
+### Changes to the imported `cloud_dsp.c` (listed in its header)
+
+1. `CL_FLOCK_NEXT(pos, pan, slot)`: a hook so the includer chooses each grain's position and pan.
+2. A fix to the grain cap: with the cap below the compiled maximum, the free slots it withheld were counted as
+   sounding grains, so the scheduler thought the target was met and started none. Found by `tests/grain_test.c`.
+
+## 5. Controls and screen
 
 | Control | Function |
 | --- | --- |
-| POSITION | how far back in the buffer grains read |
-| SIZE | grain length (~5 ms … ~1 s) |
-| DENSITY | grains per second / overlap |
-| PITCH | grain transpose; keys play it chromatically |
-| SPRAY | random position jitter |
-| SPREAD | stereo spread and pitch randomisation |
-| REVERSE | share of reversed grains |
-| FEEDBACK | output written back into the buffer |
-| MIX | dry/wet |
-| FREEZE (button) | stop the record head; the cloud plays the frozen buffer |
+| K1–K4 | the page's four parameters |
+| EDIT / SEL, SELECT encoder | next / previous page: **GRAIN** (POS, SIZE, DENS, TEXT), **FLOCK** (WIDTH, SWIRL, SPREAD, PITCH), **OUT** (FDBK, MIX, QUAL, GRAINS) |
+| ALGO encoder | POSITION, on any page |
+| PRESET encoder | SWIRL, on any page |
+| REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
+| PLAY | one grain now |
+| HOME | USB host mode on/off (an audio interface plugged into the FM-1) |
+| keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
+| OCT− / OCT+ | the keys' octave |
+| SAVE | keep the settings (lit while there are unsaved changes) |
+| MIDI | notes as keys; CC 20–31 the parameters in page order; CC 64 FREEZE |
 
-The FM-1's 4 knobs are paged with the panel buttons; exact mapping is decided once the base boots.
+Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
+waveform, oldest left and now right, the record head, the window shaded, the birds as dots, lit while a grain from
+them sounds), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
+transposition, octave, grains sounding, FROZEN/LIVE).
 
-## 5. Base and code import strategy
+## 6. Testing
 
-**Decision: build a lean tree, importing a minimal subset of JIANT BYTE at a pinned commit.** We won't fork the whole
-firmware and strip it down: JIANT/BYTE is a full groovebox (hundreds of files, sequencer, songs, BLE, generators), and
-most of it would have to go.
+- `tests/run_tests.sh`: engine tests with ASan/UBSan (silence in gives silence out, dry passthrough is bit-exact at
+  MIX 0, wet level, FREEZE, DENSITY's noon, determinism, the flock staying inside its window and moving only with
+  SWIRL, singing birds matching sounding grains, every quality, sound from the first half second, extreme pitch and
+  feedback staying in range). Run in CI on every push.
+- `build/tests/render IN.wav OUT.wav name=value … flock=trace.csv`: the engine over a WAV file on a PC, with an
+  optional trace of the birds for plotting.
+- felucca-bsp's `tests/run_usb_host_tests.sh` models the USB host (including the host + audio build) and checks the
+  device descriptors byte for byte; run it after changing the patch.
 
-Import (verbatim where possible, headers kept, modifications marked):
+## 7. Status and next steps
 
-- `firmware/hal/*` (registers, GPIO, LCD, input, audio, timers, IRQ, flash, multicore, clock)
-- `firmware/crt0.S`, `firmware/app.ld` (rewritten memory map), `firmware/loader/*` (update loader, keeps updates
-  working)
-- `firmware/src/usb.c` (device mode: MIDI, update entry) and `usb_host.c` / `usb_host_desc.h` (host + UAC input),
-  `uac_fir.h`
-- `firmware/src/audio.c` I2S path (trimmed to the input ring, the drift interpolator and output)
-- `firmware/src/ota*.c`, `storage*.c`, `lcd.c`/`gfx.c` (as needed), `libc.c`
-- build tooling: `build.sh`, `tools/build.py`, `tools/get_toolchain.sh`, the `fm1pkg` packager
+Done: engine and tests; murmuration; app (controls, screen, settings, MIDI); host-audio patch; build scripts and CI.
 
-From KARMA ([SOURCES.md](SOURCES.md) #5): `cloud_dsp.c` (MIT) and, as reference, `cloud.c` (µ-law codec, grain
-cap, feedback).
+Not yet done:
 
-Written fresh: the engine around the grain player (`src/grain/*`), `src/ui/*` (murmur's screens), `src/main.c` glue,
-host-side test harness. Do **not** import Felucca Assets (icons atlas, panel image, sample pack), which are all rights
-reserved.
-
-## 6. Plan
-
-1. **Bootstrap** (this commit): repo, license, docs.
-2. **Base import, passthrough**: import the subset above, build in WSL and in GitHub Actions, and boot to a test
-   screen. Host mode on, the interface's input passed straight to the output.
-   *Milestone: hear the interface through the FM-1.*
-3. **Engine on the desktop**: `src/grain` as portable C with a host test harness (WAV in → WAV out), plus golden
-   renders and a cycle-cost estimate.
-4. **Engine on the device**: buffer quality modes, CPU budget per grain, voice count, second core if needed.
-5. **Performance UI**: knob pages, keys for pitch, FREEZE, screen (buffer view and grain positions), MIDI CC/notes,
-   presets in flash.
-6. **Packaging and release**: `.fwsc`, own package identity (check The Firmware Hub catalog for collisions), web or
-   CLI install, manual.
-
-## 7. Open questions
-
-- Package identity string (`FM-1_9xx`) for murmur: pick one that doesn't collide with existing firmware.
-- Should a USB audio *device* mode input ("IN+OUT": computer or phone plays into the FM-1) also be offered? It's
-  already in the imported `usb.c` and costs little.
-- Is a stereo buffer worth halving the length? Decide after listening tests.
-
-## Upstream sources
-
-Pinned commits, licenses and what each one may be used for: [SOURCES.md](SOURCES.md). murmur is GPL-3.0-only.
+1. **First firmware build**: `tools/build.sh` in WSL, or the CI workflow's manual run.
+2. **On hardware**: boot, the screen, then input from a computer (device mode), then from an interface (HOME).
+   Measure the audio interrupt's load at 16 and 24 grains; lower the GRAINS default if needed. KARMA measured
+   overloads at 16 grains alongside its other engines, but murmur runs nothing else.
+3. Then: Clouds' diffuser and reverb (MIT) on the wet signal; reversed grains; scale-quantised pitch; grains
+   synced to MIDI clock; stereo recording at HALF quality.
