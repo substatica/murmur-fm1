@@ -290,6 +290,110 @@ static void test_envelope(void)
     CHECK(NEAR(env[n / 4u] / pk, 0.5, 0.04), "cosine: %f at a quarter", env[n / 4u] / pk);
 }
 
+/* ------------------------------------------------------------------ FX --- */
+#define DELAY_LOG2 15u
+static int16_t reverb_buf[GR_REVERB_LEN], delay_buf[1u << DELAY_LOG2];
+#define FX_MAX 32768u
+
+/* one grain on a constant buffer (as one_grain), with p's FX; env[] gets |L| + |R| from the trigger on */
+static void one_grain_fx(gr_params_t *p, float *env)
+{
+    static int32_t in[512], out[2u * FX_MAX];
+    uint32_t i, t;
+    p->density = 0.5f;
+    p->mix = 1.0f;
+    p->size = 0.5f;                           /* 3755 samples */
+    p->width = 0.0f;
+    p->freeze = 0;                            /* (a p from an earlier call is still frozen) */
+    p->trigger = 0;
+    gr_init(ring, RING_LOG2, 29);
+    gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
+    for (i = 0; i < 512u; i++)
+        in[i] = 2097152;
+    for (t = 0; t < SR; t += 256u)
+        gr_process(p, in, out, 256);
+    p->freeze = 1;
+    p->trigger = 1;
+    gr_process(p, NULL, out, FX_MAX);
+    for (i = 0; i < FX_MAX; i++)
+        env[i] = fabsf((float)out[2u * i]) + fabsf((float)out[2u * i + 1u]);
+}
+
+static double energy(const float *e, uint32_t a, uint32_t b)
+{
+    double s = 0.0;
+    for (; a < b; a++)
+        s += (double)e[a] * e[a];
+    return s;
+}
+
+static void test_fx(void)
+{
+    static float env[FX_MAX];
+    gr_params_t p;
+    uint32_t t = 0, h1 = 2166136261u, h2 = 2166136261u;
+    double g, gap, echo, tail;
+
+    gr_defaults(&p);                          /* all FX at zero: the same output with their buffers as without */
+    gr_init(ring, RING_LOG2, 31);
+    run(&p, 1.5, 1, 1.0, &h1, &t);
+    t = 0;
+    gr_init(ring, RING_LOG2, 31);
+    gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
+    run(&p, 1.5, 1, 1.0, &h2, &t);
+    CHECK(h1 == h2, "FX at zero change the output (%08x %08x)", h1, h2);
+
+    gr_defaults(&p);                          /* the delay: one echo, at its time (0.2 s: 8820 samples) */
+    p.dly_mix = 1.0f;
+    p.dly_fdbk = 0.0f;
+    p.dly_tone = 1.0f;
+    p.dly_time = 0.6945f;
+    one_grain_fx(&p, env);
+    g = energy(env, 0, 3755);
+    gap = energy(env, 4200, 8600);
+    echo = energy(env, 8820, 8820 + 3755 + 500);
+    CHECK(gap < 1e-6 * g, "delay: %g of the grain's energy between it and its echo", gap / g);
+    CHECK(echo > 0.5 * g && echo < 2.0 * g, "delay: the echo has %g of the grain's energy", echo / g);
+
+    p.dly_fdbk = 0.6f;                        /* .. and with feedback, a second repeat at twice the time */
+    one_grain_fx(&p, env);
+    CHECK(energy(env, 17640, 17640 + 4255) > 0.05 * g, "delay: no second repeat with feedback");
+
+    gr_defaults(&p);                          /* the reverb: a tail long after the grain ended */
+    p.reverb = 1.0f;
+    p.decay = 0.8f;
+    one_grain_fx(&p, env);
+    g = energy(env, 0, 3755);
+    tail = energy(env, 20000, 30000);
+    CHECK(tail > 1e-4 * g, "reverb: tail energy %g of the grain's", tail / g);
+    p.reverb = 0.0f;
+    one_grain_fx(&p, env);
+    CHECK(energy(env, 20000, 30000) == 0.0, "reverb off: something after the grain");
+
+    gr_defaults(&p);                          /* everything at its most: loud input, then silence: stays in range */
+    p.reverb = p.decay = p.dly_fdbk = p.dly_tone = p.dly_mix = p.detune = p.feedback = 1.0f;
+    p.damp = 0.0f;
+    p.mix = 1.0f;
+    p.density = 1.0f;
+    p.grains = GR_MAX_GRAINS;
+    gr_init(ring, RING_LOG2, 37);
+    gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
+    t = 0;
+    run(&p, 4.0, 1, 1.0, 0, &t);              /* (run checks every sample's range) */
+    run(&p, 4.0, 0, 1.0, 0, &t);
+
+    gr_defaults(&p);                          /* DETUNE: a different sound, still deterministic */
+    h1 = h2 = 2166136261u;
+    gr_init(ring, RING_LOG2, 41);
+    t = 0;
+    run(&p, 1.5, 1, 1.0, &h1, &t);
+    p.detune = 0.7f;
+    gr_init(ring, RING_LOG2, 41);
+    t = 0;
+    run(&p, 1.5, 1, 1.0, &h2, &t);
+    CHECK(h1 != h2, "detune changes nothing");
+}
+
 /* straight after power-on the buffer is mostly empty: the grains still sound within the first half second */
 static void test_sound_from_the_start(void)
 {
@@ -339,6 +443,7 @@ int main(void)
     test_quality();
     test_sound_from_the_start();
     test_envelope();
+    test_fx();
     test_pitch_and_feedback_stay_finite();
     if (failures) {
         printf("grain_test: %d failure(s)\n", failures);

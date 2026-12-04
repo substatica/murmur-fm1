@@ -26,7 +26,8 @@ on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
 ## Playing it
 
 HOME switches the USB port to host mode for an interface (it always starts in device mode, so updates keep
-working). K1–K4 play the page's parameters; EDIT changes page (GRAIN, ENV, FLOCK, OUT). ENV is each grain's
+working). K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, OUT, FX, DELAY),
+and ENV, SEL (FLOCK), GLO (OUT) and FX (FX, then DELAY) jump to theirs. ENV is each grain's
 envelope: FADE IN, FADE OUT and CURVE. ALGO is POSITION and PRESET is
 SWIRL on any page. REC freezes the buffer, PLAY fires a grain, and the keys transpose the grains. Full list:
 [docs/DESIGN.md §5](docs/DESIGN.md#5-controls-and-screen).

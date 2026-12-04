@@ -28,10 +28,21 @@ static __attribute__((noinline)) uint64_t mul64u(uint64_t a, uint64_t b) { retur
 static uint8_t cl_cap = CL_NG;
 #define CL_FLOCK_NEXT(pos, pan, slot) flock_next(&(pos), &(pan), (slot))   /* each grain from the flock (flock.c) */
 #define CL_FADES                        /* each grain's envelope: FADE IN, FADE OUT, CURVE (cloud_dsp.c) */
+static uint32_t detune_ratio(uint32_t ratio);
+#define CL_GRAIN_RATIO(r) detune_ratio(r)   /* each grain's own speed: DETUNE */
 #include "cloud_dsp.c"
+#include "reverb.c"                     /* Clouds' reverb (MIT), ported to C */
 
 #define CHUNK 32u                       /* cl_play's most */
 #define WET_GAIN 1.2f                   /* Clouds' level after the grains */
+
+static struct {
+    float detune_cents;                 /* DETUNE's spread, this chunk */
+    uint32_t drng;                      /* its random numbers (apart from the flock's and the grains') */
+    rv_t rv;
+    uint8_t rv_on, ec_on;
+    float rv_amount;                    /* smoothed */
+} X;
 
 static struct {
     int16_t *ring;
@@ -115,6 +126,22 @@ static float size_curve(float v)
 
 static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
+#include "echo.c"                       /* the delay (needs soft_limit) */
+static ec_t EC;
+
+/* a grain's speed with DETUNE: the ratio times 2^(c / 1200), c uniform in +-detune_cents (a short series: |c| <=
+ * 100 cents, error < 1e-5) */
+static uint32_t detune_ratio(uint32_t ratio)
+{
+    float c, x;
+    if (X.detune_cents <= 0.01f)
+        return ratio;
+    X.drng = X.drng * 1664525u + 1013904223u;
+    c = ((float)(int32_t)(X.drng >> 8) * (1.0f / 8388608.0f) - 1.0f) * X.detune_cents;
+    x = c * 0.00057762265f;             /* c / 1200 x ln 2 */
+    return (uint32_t)((float)ratio * (1.0f + x * (1.0f + x * 0.5f)) + 0.5f);
+}
+
 /* ------------------------------------------------------------- the API --- */
 void gr_defaults(gr_params_t *p)
 {
@@ -130,10 +157,28 @@ void gr_defaults(gr_params_t *p)
     p->spread = 0.6f;
     p->feedback = 0.0f;
     p->mix = 0.6f;
+    p->detune = 0.0f;
+    p->reverb = 0.0f;
+    p->decay = 0.5f;
+    p->damp = 0.3f;
+    p->dly_time = 0.6f;
+    p->dly_fdbk = 0.4f;
+    p->dly_tone = 0.6f;
+    p->dly_mix = 0.0f;
     p->freeze = 0;
     p->quality = 0;
     p->grains = 16;
     p->trigger = 0;
+}
+
+void gr_fx_init(int16_t *reverb_buf, int16_t *delay_buf, uint32_t dly_log2)
+{
+    X.rv_on = reverb_buf != 0;
+    if (X.rv_on)
+        rv_init(&X.rv, reverb_buf);
+    X.ec_on = delay_buf != 0;
+    if (X.ec_on)
+        ec_init(&EC, delay_buf, dly_log2);
 }
 
 static void ring_clear(void)
@@ -164,12 +209,16 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
     G.mix_s = -1.0f;                              /* (taken from the first chunk's params) */
     G.fb_s = 0.0f;
     G.in_peak = G.out_peak = 0;
+    X.rv_on = X.ec_on = 0;                        /* (gr_fx_init gives them buffers) */
+    X.drng = seed ^ 0xDE7u;
+    X.detune_cents = 0.0f;
+    X.rv_amount = 0.0f;
 }
 
 static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n)
 {
     int32_t wl[CHUNK], wr[CHUNK];
-    float mono[CHUNK];
+    float mono[CHUNK], cl_l[CHUNK], cl_r[CHUNK];
     cl_par_t c;
     uint32_t i, down = 1u << G.quality;
     int32_t d, peak_in = G.in_peak, peak_out = G.out_peak;
@@ -256,24 +305,50 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     c.trigger = p->trigger;
     c.down = (uint8_t)down;
     cl_cap = (uint8_t)(p->grains < 1u ? 1u : p->grains > CL_NG ? CL_NG : p->grains);
+    {
+        float dt = clamp01(p->detune);
+        X.detune_cents = dt * dt * 100.0f;           /* (curved: the first half of the knob is under 25 cents) */
+    }
     for (i = 0; i < n; i++)
         wl[i] = wr[i] = 0;
     cl_play(&G.cl, &c, G.ring, G.mask, G.w, wl, wr, n);
 
-    /* 4. dry / wet (1 - (1 - m)^2 and 1 - m^2: both 3/4 at noon) */
-    mix = G.mix_s;
-    wet_g = (1.0f - (1.0f - mix) * (1.0f - mix)) * WET_GAIN * 256.0f;   /* x 256: 16-bit -> 24-bit */
-    dry_g = 1.0f - mix * mix;
+    /* 4. the cloud through the FX (+-1 scale): the delay, then the reverb */
     for (i = 0; i < n; i++) {
         float wlf = (float)wl[i], wrf = (float)wr[i];
-        int32_t a, ol, orr;
-        G.fb[i] = (wlf + wrf) * (0.5f * WET_GAIN);
+        G.fb[i] = (wlf + wrf) * (0.5f * WET_GAIN);      /* (FEEDBACK takes the cloud before its FX) */
+        cl_l[i] = wlf * (WET_GAIN / 32768.0f);
+        cl_r[i] = wrf * (WET_GAIN / 32768.0f);
+    }
+    if (X.ec_on) {
+        float dt = clamp01(p->dly_time);              /* 10 ms .. 0.74 s (the line's), exponential */
+        ec_process(&EC, cl_l, cl_r, n, 0.01f * size_curve(dt) * (74.0f / 72.5f), clamp01(p->dly_fdbk),
+                   clamp01(p->dly_tone), clamp01(p->dly_mix));
+    }
+    if (X.rv_on) {                                    /* Clouds' settings (GranularProcessor::Process), DECAY and
+                                                       * DAMP ours: time 0.35 .. 0.98, the loop's low-pass 0.97 .. 0.6 */
+        X.rv_amount += (clamp01(p->reverb) * 0.54f - X.rv_amount) * 0.05f;
+        X.rv.amount = X.rv_amount;
+        X.rv.diffusion = 0.7f;
+        X.rv.reverb_time = 0.35f + 0.63f * clamp01(p->decay);
+        X.rv.input_gain = 0.2f;
+        X.rv.lp = 0.97f - 0.37f * clamp01(p->damp);
+        if (X.rv_amount > 0.0005f || p->reverb > 0.0f)
+            rv_process(&X.rv, cl_l, cl_r, n, fl_sin);
+    }
+
+    /* 5. dry / wet (1 - (1 - m)^2 and 1 - m^2: both 3/4 at noon) */
+    mix = G.mix_s;
+    wet_g = (1.0f - (1.0f - mix) * (1.0f - mix)) * 8388608.0f;   /* +-1 -> 24-bit */
+    dry_g = 1.0f - mix * mix;
+    for (i = 0; i < n; i++) {
+        float al = fabs_(cl_l[i]), ar = fabs_(cl_r[i]);
+        int32_t a;
         /* limited (as Clouds limits its output): grains reading the same sound add up coherently past full scale */
-        ol = to24(out_limit((wlf * wet_g + (in ? (float)in[2u * i] * dry_g : 0.0f)) * (1.0f / 8388608.0f)));
-        orr = to24(out_limit((wrf * wet_g + (in ? (float)in[2u * i + 1u] * dry_g : 0.0f)) * (1.0f / 8388608.0f)));
-        out[2u * i] = ol;
-        out[2u * i + 1u] = orr;
-        a = (int32_t)(fabs_(wlf) > fabs_(wrf) ? fabs_(wlf) : fabs_(wrf)) << 8;
+        out[2u * i] = to24(out_limit((cl_l[i] * wet_g + (in ? (float)in[2u * i] * dry_g : 0.0f)) * (1.0f / 8388608.0f)));
+        out[2u * i + 1u] =
+            to24(out_limit((cl_r[i] * wet_g + (in ? (float)in[2u * i + 1u] * dry_g : 0.0f)) * (1.0f / 8388608.0f)));
+        a = (int32_t)((al > ar ? al : ar) * 8388607.0f);   /* the cloud's level, after its FX (24-bit) */
         if (a > peak_out)
             peak_out = a;
     }

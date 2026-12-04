@@ -5,6 +5,7 @@
  *   render IN.wav OUT.wav [name=value ...]
  *
  * Parameters (0..1 unless said): position width swirl size density fade_in fade_out curve spread feedback mix,
+ *   detune reverb decay damp dly_time dly_fdbk dly_tone dly_mix (the FX),
  *   pitch (semitones), quality (0..2), grains (1..24), seed,
  *   tail (seconds of silence after the input), freeze_at (seconds: freeze from then on),
  *   flock (a CSV path: the birds' positions every 10 ms, for plotting the murmuration).
@@ -17,6 +18,8 @@
 
 #define RING_LOG2 17u                      /* as the firmware: 256 KiB */
 static int16_t ring[1u << RING_LOG2];
+#define DELAY_LOG2 15u                     /* as the firmware: 0.74 s */
+static int16_t reverb_buf[GR_REVERB_LEN], delay_buf[1u << DELAY_LOG2];
 
 int main(int argc, char **argv)
 {
@@ -43,6 +46,7 @@ int main(int argc, char **argv)
 #define P(name) else if (!strcmp(argv[i], #name)) p.name = v
         if (0) {}
         P(position); P(width); P(swirl); P(size); P(pitch); P(density); P(fade_in); P(fade_out); P(curve); P(spread); P(feedback); P(mix);
+        P(detune); P(reverb); P(decay); P(damp); P(dly_time); P(dly_fdbk); P(dly_tone); P(dly_mix);
         else if (!strcmp(argv[i], "quality")) p.quality = (uint8_t)v;
         else if (!strcmp(argv[i], "grains")) p.grains = (uint8_t)v;
         else if (!strcmp(argv[i], "seed")) seed = (uint32_t)v;
@@ -62,6 +66,7 @@ int main(int argc, char **argv)
     frames = in.frames + tail;
     out = calloc(2u * frames + 2u * 256u, sizeof *out);
     gr_init(ring, RING_LOG2, seed);
+    gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
     if (flock_path && !(fl = fopen(flock_path, "w"))) {
         fprintf(stderr, "render: cannot write %s\n", flock_path);
         return 1;

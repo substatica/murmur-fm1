@@ -28,6 +28,15 @@ typedef struct {
     float spread;     /* 0..1: random stereo placement */
     float feedback;   /* 0..1: the cloud written back into the buffer (soft-limited, low end removed) */
     float mix;        /* 0..1: dry .. wet */
+    /* FX, on the cloud (the wet signal; MIX still sets dry against all of it) */
+    float detune;     /* 0..1: each grain's own random pitch, up to +-100 cents (curved: fine near 0) */
+    float reverb;     /* 0..1: Clouds' reverb, how much */
+    float decay;      /* 0..1: .. its time */
+    float damp;       /* 0..1: .. its darkness (the loop's low-pass) */
+    float dly_time;   /* 0..1: the delay, 10 ms .. the line's length (exponential) */
+    float dly_fdbk;   /* 0..1: .. its repeats (up to 0.95 round the loop) */
+    float dly_tone;   /* 0..1: .. the loop's low-pass, dark .. open */
+    float dly_mix;    /* 0..1: .. how much of the echoes is added */
     uint8_t freeze;   /* 1: the buffer stops recording; the grains play what it holds */
     uint8_t quality;  /* 0..GR_QUALITIES-1: the buffer's rate, full / half / quarter */
     uint8_t grains;   /* grains at once at most, 1..GR_MAX_GRAINS (CPU) */
@@ -47,6 +56,10 @@ typedef struct {
 
 /* ring: len = 1 << len_log2 int16 samples, owned by the caller, zeroed here. seed: the grains' randomness */
 void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed);
+/* the FX's buffers, the caller's: the reverb's GR_REVERB_LEN int16, the delay's 1 << dly_log2 int16 (its longest
+ * time: that many samples at 44.1 kHz). Either NULL: that effect off. After gr_init (which turns both off) */
+#define GR_REVERB_LEN 16384u
+void gr_fx_init(int16_t *reverb_buf, int16_t *delay_buf, uint32_t dly_log2);
 /* in: n stereo frames of input (NULL: silence); out: n stereo frames written (dry/wet mix). Any n. In the audio
  * interrupt on the FM-1. Params are read once per 32-frame chunk */
 void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n);

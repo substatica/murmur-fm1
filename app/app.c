@@ -8,13 +8,15 @@
  * murmuration (dsp/grain.c, dsp/flock.c).
  *
  * Controls
- *   K1..K4      the page's four parameters        EDIT / SELECT   the next page (GRAIN, FLOCK, OUT)
+ *   K1..K4      the page's four parameters
+ *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, OUT, FX, DELAY)
+ *   ENV SEL GLO FX   straight to a page: ENV, FLOCK, OUT, FX (FX again: DELAY, and back)
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
- *   MIDI        notes as the keys; CC 20..31 the parameters in page order; CC 64 (sustain) FREEZE
+ *   MIDI        notes as the keys; CC 20..41 the parameters in page order; CC 64 (sustain) FREEZE
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -22,11 +24,14 @@
 
 #define RING_LOG2 17u                        /* 131072 samples, 256 KiB: 2.97 s at 44.1 kHz */
 static int16_t ring[1u << RING_LOG2] PLAT_POOL;
+static int16_t reverb_buf[GR_REVERB_LEN] PLAT_POOL;   /* 32 KiB */
+#define DELAY_LOG2 15u                       /* 32768 samples, 64 KiB: 0.74 s; in RAM (the pool is full) */
+static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_FDBK, P_MIX,
-       P_QUAL, NP };
+       P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, NP };
 static const struct {
     const char *name;
     uint8_t max, def;
@@ -35,17 +40,22 @@ static const struct {
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
     {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76},
     {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
+    {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
+    {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
 };
 #define NONE 0xFFu                           /* an empty knob on a page */
-#define NPAGES 4u
-static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "OUT"};
+#define NPAGES 6u
+enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_OUT, PG_FX, PG_DELAY };
+static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "OUT", "FX", "DELAY"};
 static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
                                         {P_WIDTH, P_SWIRL, P_SPREAD, NONE},
-                                        {P_FDBK, P_MIX, P_QUAL, NONE}};
+                                        {P_FDBK, P_MIX, P_QUAL, NONE},
+                                        {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
+                                        {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D32u                /* "MRM2" (MRM1 had TEXTURE): another magic (or a bad value) loads the
-                                              * defaults */
+#define SET_MAGIC 0x4D524D33u                /* "MRM3" (MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
+                                              * loads the defaults */
 typedef struct {
     uint32_t magic;
     uint8_t v[NP];
@@ -82,6 +92,14 @@ static void params_apply(void)
     p.feedback = v01(P_FDBK);
     p.mix = v01(P_MIX);
     p.quality = set.v[P_QUAL];
+    p.detune = v01(P_DETUNE);
+    p.reverb = v01(P_REVERB);
+    p.decay = v01(P_DECAY);
+    p.damp = v01(P_DAMP);
+    p.dly_time = v01(P_DTIME);
+    p.dly_fdbk = v01(P_DFDBK);
+    p.dly_tone = v01(P_DTONE);
+    p.dly_mix = v01(P_DMIX);
     p.grains = set.v[P_GRAINS] ? set.v[P_GRAINS] : 1u;
     p.freeze = frozen;
     p.trigger = 0;
@@ -113,6 +131,7 @@ void app_init(void)
 {
     settings_load();
     gr_init(ring, RING_LOG2, 0x4D75726Du);
+    gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
     params_apply();
     plat_usb_audio_route(1);                 /* the USB audio is the engine's input */
 }
@@ -198,6 +217,19 @@ static void value_text(uint32_t p, char *b)
     case P_GRAINS:
         int_text((int32_t)v, b, 0);
         break;
+    case P_DETUNE: {                         /* +-cents, as grain.c: d^2 x 100 */
+        float d = (float)v / 127.0f;
+        text_cat(b, "+-");
+        int_text((int32_t)(d * d * 100.0f + 0.5f), b + 2, 0);
+        text_cat(b, "c");
+        break;
+    }
+    case P_DTIME: {                          /* 10 ms .. 740 ms, as grain.c */
+        float ms = 10.0f * fm_exp2f((float)v / 127.0f * 6.1798f) * (74.0f / 72.5f);
+        int_text((int32_t)(ms + 0.5f), b, 0);
+        text_cat(b, "ms");
+        break;
+    }
     case P_CURVE:                            /* linear .. cosine */
         if (v == 0u)
             text_cat(b, "LINEAR");
@@ -263,11 +295,17 @@ static void param_step(uint32_t p, int32_t e)
         ann_say(PD[p].name, t, ANN_NOW);
 }
 
-static void page_step(int32_t d)
+static void page_go(uint32_t pg)
 {
-    set.page = (uint8_t)((set.page + NPAGES + (uint32_t)(d % (int32_t)NPAGES)) % NPAGES);
+    set.page = (uint8_t)(pg % NPAGES);
     ui.redraw_params = 1;
     app_say("PAGE", PAGE_NAME[set.page]);
+}
+
+static void page_step(int32_t d)             /* scrolling: d pages on, either way, round */
+{
+    int32_t pg = ((int32_t)set.page + d % (int32_t)NPAGES + (int32_t)NPAGES) % (int32_t)NPAGES;
+    page_go((uint32_t)pg);
 }
 
 static void freeze_set(int on)
@@ -347,8 +385,11 @@ static void input(void)
         if (!(btn & bit) || (ui.btn & bit))
             continue;
         switch (k) {
-        case B_EDIT: page_step(1); break;
-        case B_SEL: page_step(-1); break;
+        case B_EDIT: page_step(1); break;    /* scrolling (and SELECT, below) */
+        case B_ENV: page_go(PG_ENV); break;  /* shortcuts */
+        case B_SEL: page_go(PG_FLOCK); break;
+        case B_GLO: page_go(PG_OUT); break;
+        case B_FX: page_go(set.page == PG_FX ? PG_DELAY : PG_FX); break;
         case B_REC: freeze_set(!frozen); break;
         case B_PLAY: trig_req++; break;
         case B_HOME: host_toggle(); break;
@@ -387,9 +428,13 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);
-    plat_leds((frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF ? 1u << B_HOME : 0u) |
-                  (set_dirty ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
-              last_key >= 0 ? 1u << last_key : 0u);
+    {
+        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_GLO, B_FX, B_FX};   /* the page's shortcut, lit */
+        uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
+        plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF ? 1u << B_HOME : 0u) |
+                      (set_dirty ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
+                  last_key >= 0 ? 1u << last_key : 0u);
+    }
 }
 
 void app_input_only(void) { input(); }
@@ -481,9 +526,9 @@ static void draw_params(void)
     char t[16];
     cv_begin(240, 80, C_BLACK);
     for (i = 0; i < NPAGES; i++) {           /* the pages' names, this one lit */
-        cv_text(8 + (int32_t)i * 60, 0, &FONT_XS, PAGE_NAME[i], i == set.page ? C_WHITE : C_DIM);
+        cv_text(4 + (int32_t)i * 39, 0, &FONT_XS, PAGE_NAME[i], i == set.page ? C_WHITE : C_DIM);
     }
-    if (set.page == 1u) {                    /* ENV: the envelope, 12 px tall across the band's foot */
+    if (set.page == PG_ENV) {                /* ENV: the envelope, 12 px tall across the band's foot */
         int32_t x, py = -1;
         for (x = 0; x < 232; x++) {
             int32_t y = 79 - (int32_t)(envelope_at((float)x / 231.0f) * 11.0f + 0.5f);

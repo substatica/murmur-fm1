@@ -48,8 +48,13 @@ Behaviour kept from upstream:
 | --- | --- | --- |
 | Grain buffer: 131,072 int16 samples, mono | 256 KiB | pool |
 | Drawing canvas (240 × 80 px, RGB565) | 37.5 KiB | pool |
+| Reverb (16,384 int16) | 32 KiB | pool |
+| Delay line (32,768 int16) | 64 KiB | RAM |
 | fm1-base's USB input block, misc. | ~2 KiB | pool |
 | Engine state (24 grains, 24 birds, feedback line) | ~2 KiB | RAM |
+
+As built: pool 335,624 of 344,064 bytes, RAM 93,900 of 98,304. Memory is now nearly full. A new large buffer needs
+something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
 LOFI 11.9 s (fours). Changing quality clears the buffer. Until the buffer is full (after power-on or a quality
@@ -85,6 +90,15 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   walls and a little noise. **SWIRL** scales the forces and top speed: 0 freezes the flock's shape, 1 makes it fast
   and restless. The weights were tuned by eye on `tests/render`'s flock trace into a loose, wheeling sheet that
   stretches and compresses. Cost: one update per 128 frames (~344 Hz), O(n²) separation over 24 birds.
+- **FX on the cloud** (the wet signal, so MIX still sets dry against all of it; FEEDBACK takes the cloud before
+  them):
+  - **DETUNE**: each grain's own random pitch, up to ±100 cents (curved: half the knob is under 25 cents). Set per
+    grain through `CL_GRAIN_RATIO`, which also keeps a detuned grain from reading past the newest sample.
+  - **DELAY** (`echo.c`, murmur's): a mono line of 32,768 int16 samples (0.74 s), the right channel 11 ms later for
+    width. TIME glides (~60 ms, tape-like), REPEATS up to 0.95 round a soft-limited loop, TONE a low-pass in the loop
+    (600 Hz to 16 kHz), LEVEL how much is added.
+  - **REVERB** (`reverb.c`): Clouds' reverb (MIT), the Griesinger/Dattorro topology with Clouds' delay lengths and
+    modulation, ported to C. REVERB is Clouds' amount (× 0.54), DECAY its time (0.35–0.98), DAMP its loop low-pass.
 - **Feedback** follows Clouds: `in += fb × (SoftLimit(1.4 × fb × cloud + in) − in)`, with the cloud's low end cut
   first (20–120 Hz, rising with the amount, as KARMA does).
 - **Output**: dry and wet crossfade (`1 − (1 − m)²` / `1 − m²`, both 3/4 at noon), then a limiter that is
@@ -105,7 +119,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT / SEL, SELECT encoder | next / previous page: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD), **OUT** (FDBK, MIX, QUAL) |
+| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD), **OUT** (FDBK, MIX, QUAL), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
+| ENV, SEL, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, GLO → OUT, FX → FX (again: DELAY). The current page's shortcut is lit |
 | ALGO encoder | POSITION, on any page |
 | PRESET encoder | SWIRL, on any page |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
@@ -114,7 +129,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys; CC 20–33 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, FDBK, MIX, QUAL); CC 64 FREEZE |
+| MIDI | notes as keys; CC 20–41 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the record head, the window shaded, the birds as dots, lit while a grain from

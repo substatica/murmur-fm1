@@ -38,6 +38,8 @@
  * With CL_FADES, each grain's envelope is two fades (in and out, each a share of the grain) and a curve between
  * linear and cosine, set per grain from cl_par_t's fade_in, fade_out and curve, instead of window's slab-to-bell
  * morph; window then only sets the levelling's allowance for overlapping fades.
+ * With CL_GRAIN_RATIO(ratio), each grain takes its own speed from the includer (DETUNE), used for its reading, its
+ * size cap (not past the newest sample) and how far back it starts.
  * And every 64-bit multiply goes through CL_MULS / CL_MULU (signed / unsigned), which the includer may point at
  * noinline helpers: on the FM-1 a 64-bit multiply inlined among 16-bit loads can leave a register a bit off
  * (felucca-bsp docs/CPU.md); the grains' levelling multiplies in single-precision float instead.
@@ -195,19 +197,24 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
 #endif
             int32_t gs8 = P->size << 8, gs, ws = P->window;                   /* the size: Q8 (hers: a float) */
             int64_t eaten, av;
-            if (P->ratio > 65536u) {                  /* reading faster than it is written: not past the newest */
-                int32_t cap = (int32_t)CL_MULU((((uint64_t)(mask + 1u)) << 22) / P->ratio, dn);
+#ifdef CL_GRAIN_RATIO
+            uint32_t ratio = CL_GRAIN_RATIO(P->ratio);  /* (murmur) this grain's own speed: DETUNE */
+#else
+            uint32_t ratio = P->ratio;
+#endif
+            if (ratio > 65536u) {                     /* reading faster than it is written: not past the newest */
+                int32_t cap = (int32_t)CL_MULU((((uint64_t)(mask + 1u)) << 22) / ratio, dn);
                 if (gs8 > cap)
                     gs8 = cap;
             }
             gs = gs8 >> 8;
-            eaten = (int64_t)((CL_MULU((uint32_t)gs8, P->ratio) >> 8) / dn);   /* Q16, of the recording's samples */
+            eaten = (int64_t)((CL_MULU((uint32_t)gs8, ratio) >> 8) / dn);   /* Q16, of the recording's samples */
             av = ((int64_t)(mask + 1u) << 16) - eaten - (int64_t)(((uint64_t)(uint32_t)gs8 << 8) / dn);
             g->first = (head - (n - t) / dn - (uint32_t)(((CL_MULS(av, CL_POS) >> 16) + eaten) >> 16)) & mask;
 #undef CL_POS
             g->pre = (uint8_t)t;
             g->ph = 0;
-            g->inc = P->ratio / dn;
+            g->inc = ratio / dn;
             g->eph = 0;
             g->einc = 0x80000000u / (uint32_t)((gs & ~1) > 2 ? gs & ~1 : 2);
             if (ws >= 32768) {
