@@ -119,7 +119,9 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 1. `CL_FLOCK_NEXT(pos, pan, slot)`: a hook so the includer chooses each grain's position and pan.
 2. A fix to the grain cap: with the cap below the compiled maximum, the free slots it withheld were counted as
    sounding grains, so the scheduler thought the target was met and started none. Found by `tests/grain_test.c`.
-3. `CL_FADES`: the grain envelope above, in place of the window's slab-to-bell morph.
+3. `CL_FADES`: the grain envelope above, in place of the window's slab-to-bell morph. Then `CL_GRAIN_RATIO`
+   (DETUNE), `CL_RETUNE` (sounding grains follow the pitch glide) and a level argument to `CL_FLOCK_NEXT` (FORM's
+   depth).
 4. `CL_MULS` / `CL_MULU`: every 64-bit multiply through `noinline` helpers, and the levelling in float, for the
    FM-1's CPU fault (felucca-bsp docs/CPU.md).
 
@@ -128,7 +130,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD, FORM), **OUT** (FDBK, MIX, QUAL), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
+| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, FORM, MORPH), **OUT** (FDBK, MIX, QUAL, SPREAD), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
 | ENV, SEL, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, GLO → OUT, FX → FX (again: DELAY). The current page's shortcut is lit |
 | ALGO encoder | POSITION, on any page |
 | PRESET encoder | SWIRL, on any page |
@@ -138,7 +140,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys; CC 20–42 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, FORM, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
+| MIDI | notes as keys; CC 20–43 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, FORM, MORPH, FDBK, MIX, QUAL, SPREAD, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the record head, the window shaded, the birds as dots, lit while a grain from

@@ -21,6 +21,8 @@ typedef struct {
     float swirl;      /* 0..1: the flock's energy: 0 still, 1 fast and restless (flock.c) */
     float form;       /* 0..1: the flock in 3D: 0 free; up to 1/8 drawn into a formation; then SPHERE, TORUS, HELIX,
                        * KNOT, CUBE, LISSAJOUS, morphing, tumbling (flock.c) */
+    float morph;      /* 0..1: 0 off (FORM rules); above, the flock wanders between the formations and the free
+                       * flock by itself, at random: holds ~12 s .. ~1 s, glides ~6 s .. ~1 s (flock.c) */
     float size;       /* 0..1: grain length, 10 ms .. 0.73 s, exponential */
     float pitch;      /* semitones, -48..+48 (knob + keys), fractional allowed */
     float density;    /* 0..1: 0.5 = no new grains; above: more at random times; below: more at a steady rate */
@@ -79,6 +81,9 @@ typedef struct {
     uint8_t singing;
 } gr_bird_t;
 uint32_t gr_flock(gr_bird_t *b, uint32_t max);
+/* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. 5 LISSAJOUS, and how
+ * strongly it holds (0: the free flock .. 1) */
+uint32_t gr_form(float *strength);
 /* the ring's samples between ago_lo and ago_hi samples behind the head: min and max (for drawing the buffer) */
 void gr_span(uint32_t ago_lo, uint32_t ago_hi, int16_t *mn, int16_t *mx);
 /* the parameters' defaults */

@@ -29,6 +29,7 @@ static uint8_t cl_cap = CL_NG;
 #define CL_FLOCK_NEXT(pos, pan, gain, slot) flock_next(&(pos), &(pan), &(gain), (slot))   /* each grain from the
                                                                                       * flock (flock.c) */
 #define CL_FADES                        /* each grain's envelope: FADE IN, FADE OUT, CURVE (cloud_dsp.c) */
+#define CL_RETUNE                       /* sounding grains follow the pitch as it glides (cloud_dsp.c) */
 static uint32_t detune_ratio(uint32_t ratio);
 #define CL_GRAIN_RATIO(r) detune_ratio(r)   /* each grain's own speed: DETUNE */
 #include "cloud_dsp.c"
@@ -57,6 +58,9 @@ static struct {
     float fb[CHUNK];                    /* the last chunk's wet mono (16-bit scale): the feedback's source */
     float fb_lp;                        /* its low end */
     float mix_s, fb_s;                  /* smoothed */
+    float pitch_s;                      /* the pitch as it glides (semitones) */
+    float center_s, width_s;            /* POSITION and WIDTH as they glide */
+    uint8_t glide_set;                  /* 0: the glides take the first chunk's values as they are */
     int32_t in_peak, out_peak;
 } G;
 
@@ -150,6 +154,7 @@ void gr_defaults(gr_params_t *p)
     p->width = 0.3f;
     p->swirl = 0.4f;
     p->form = 0.0f;
+    p->morph = 0.0f;
     p->size = 0.45f;
     p->pitch = 0.0f;
     p->density = 0.75f;
@@ -211,6 +216,7 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
     G.mix_s = -1.0f;                              /* (taken from the first chunk's params) */
     G.fb_s = 0.0f;
     G.in_peak = G.out_peak = 0;
+    G.glide_set = 0;
     X.rv_on = X.ec_on = 0;                        /* (gr_fx_init gives them buffers) */
     X.drng = seed ^ 0xDE7u;
     X.detune_cents = 0.0f;
@@ -230,6 +236,20 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     if (G.mix_s < 0.0f)
         G.mix_s = clamp01(p->mix);
     G.mix_s += (clamp01(p->mix) - G.mix_s) * 0.05f;
+    /* the glides (one-pole, per 32-frame chunk): PITCH ~150 ms (the grains sounding retune along it: CL_RETUNE),
+     * POSITION and WIDTH ~60 ms; the first chunk takes them as they are */
+    {
+        float pt = p->pitch < -48.0f ? -48.0f : p->pitch > 48.0f ? 48.0f : p->pitch;
+        if (!G.glide_set) {
+            G.pitch_s = pt;
+            G.center_s = clamp01(p->position);
+            G.width_s = clamp01(p->width);
+            G.glide_set = 1;
+        }
+        G.pitch_s += (pt - G.pitch_s) * 0.0048f;
+        G.center_s += (clamp01(p->position) - G.center_s) * 0.012f;
+        G.width_s += (clamp01(p->width) - G.width_s) * 0.012f;
+    }
     G.fb_s += (clamp01(p->feedback) - G.fb_s) * 0.05f;
     fb = G.fb_s;
     lp_k = (20.0f + 100.0f * fb * fb) * (6.2831853f / 44100.0f);   /* the feedback's low cut: 20 .. 120 Hz */
@@ -275,9 +295,10 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
      * play from the start instead of reading silence */
     {
         float fill = G.filled >= G.len ? 1.0f : (float)G.filled / (float)G.len;
-        F.center = clamp01(p->position) * fill;
-        F.width = clamp01(p->width) * fill;
+        F.center = G.center_s * fill;
+        F.width = G.width_s * fill;
         F.form = clamp01(p->form);
+        F.morph = clamp01(p->morph);
     }
     if (++F.tick >= FL_EVERY) {
         F.tick = 0;
@@ -289,7 +310,7 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     c.size = (int32_t)(441.0f * size_curve(clamp01(p->size)));   /* 10 ms .. 0.73 s, output samples */
     if (c.size > SIZE_MAX_SAMPLES)
         c.size = SIZE_MAX_SAMPLES;
-    c.ratio = ratio_q16(p->pitch);
+    c.ratio = ratio_q16(G.pitch_s);
     d = (int32_t)(clamp01(p->density) * 65535.0f);
     c.steady = d < 32768;
     c.overlap = d >= 34734 ? (int32_t)(CL_MULS(d - 34734, 138936) >> 16)
@@ -383,6 +404,12 @@ void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t 
             p = &once;
         }
     }
+}
+
+uint32_t gr_form(float *strength)
+{
+    *strength = F.strength;
+    return F.shape_now;
 }
 
 uint32_t gr_flock(gr_bird_t *b, uint32_t max)

@@ -10,14 +10,14 @@
  * Controls
  *   K1..K4      the page's four parameters
  *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, OUT, FX, DELAY); FLOCK's FORM
- *               makes the flock a tumbling 3D formation (flock.c)
+ *               makes the flock a tumbling 3D formation, MORPH wanders between them by itself (flock.c)
  *   ENV SEL GLO FX   straight to a page: ENV, FLOCK, OUT, FX (FX again: DELAY, and back)
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
- *   MIDI        notes as the keys; CC 20..42 the parameters in page order; CC 64 (sustain) FREEZE
+ *   MIDI        notes as the keys; CC 20..43 the parameters in page order; CC 64 (sustain) FREEZE
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -31,16 +31,16 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
-enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_FORM, P_FDBK,
-       P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, NP };
+enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_FORM, P_MORPH, P_FDBK,
+       P_MIX, P_QUAL, P_SPREAD, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, NP };
 static const struct {
     const char *name;
     uint8_t max, def;
 } PD[NP] = {
     {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
-    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"FORM", 127, 0},
-    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"FORM", 127, 0}, {"MORPH", 127, 0},
+    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0}, {"SPREAD", 127, 76},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
 };
@@ -50,12 +50,13 @@ enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_OUT, PG_FX, PG_DELAY };
 static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "OUT", "FX", "DELAY"};
 static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
-                                        {P_WIDTH, P_SWIRL, P_SPREAD, P_FORM},
-                                        {P_FDBK, P_MIX, P_QUAL, NONE},
+                                        {P_WIDTH, P_SWIRL, P_FORM, P_MORPH},
+                                        {P_FDBK, P_MIX, P_QUAL, P_SPREAD},
                                         {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                         {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D34u                /* "MRM4" (MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
+#define SET_MAGIC 0x4D524D35u                /* "MRM5" (MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
+                                              * another magic (or a bad value)
                                               * loads the defaults */
 typedef struct {
     uint32_t magic;
@@ -89,6 +90,7 @@ static void params_apply(void)
     p.width = v01(P_WIDTH);
     p.swirl = v01(P_SWIRL);
     p.form = v01(P_FORM);
+    p.morph = v01(P_MORPH);
     p.spread = v01(P_SPREAD);
     p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
     p.feedback = v01(P_FDBK);
@@ -242,10 +244,21 @@ static void value_text(uint32_t p, char *b)
         text_cat(b, "ms");
         break;
     }
-    case P_FORM: {                           /* FREE, then the formation it is nearest (FREE>SPH while drawn into it) */
+    case P_MORPH:                            /* OFF, or how fast the flock wanders between formations */
+        if (v == 0u)
+            text_cat(b, "OFF");
+        else {
+            int_text((int32_t)(v * 100u / PD[p].max), b, 0);
+            text_cat(b, "%");
+        }
+        break;
+    case P_FORM: {                           /* FREE, then the formation it is nearest (FREE>SPH while drawn into it);
+                                              * AUTO while MORPH chooses (the view names the formation) */
         float st;
         uint32_t k = form_nearest(&st);
-        if (v == 0u)
+        if (set.v[P_MORPH])
+            text_cat(b, "AUTO");
+        else if (v == 0u)
             text_cat(b, "FREE");
         else if (st < 1.0f) {
             text_cat(b, ">");
@@ -514,7 +527,9 @@ static void draw_view(void)
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
         uint8_t order[GR_MAX_GRAINS];
         float st;
-        uint32_t k = form_nearest(&st), j;
+        uint32_t k = gr_form(&st), j;        /* (the engine's: FORM's, or MORPH's of the moment) */
+        if (set.v[P_MORPH] && st > 0.5f)     /* MORPH: the formation it is in, named */
+            cv_text(232 - text_w(&FONT_XS, FORM_NAME[k]), 2, &FONT_XS, FORM_NAME[k], C_GRAY);
         for (i = 0; i < nb; i++) {
             bx[i] = 239 - (int32_t)((uint32_t)b[i].pos * 239u / 65535u);
             by[i] = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
@@ -522,7 +537,7 @@ static void draw_view(void)
         }
         /* FORM: the curves' birds joined in order, faintly, so the shape reads as an object: TORUS, KNOT and LISSA
          * round their loop, HELIX along each strand (every other bird); not the SPHERE's or the CUBE's points */
-        if (v01(P_FORM) > 0.0f && st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
+        if (st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
             uint32_t step = k == 2u ? 2u : 1u;
             for (i = 0; i < nb; i++) {
                 j = i + step;

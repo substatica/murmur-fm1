@@ -45,7 +45,7 @@ int main(int argc, char **argv)
         v = (float)atof(eq + 1);
 #define P(name) else if (!strcmp(argv[i], #name)) p.name = v
         if (0) {}
-        P(position); P(width); P(swirl); P(form); P(size); P(pitch); P(density); P(fade_in); P(fade_out); P(curve); P(spread); P(feedback); P(mix);
+        P(position); P(width); P(swirl); P(form); P(morph); P(size); P(pitch); P(density); P(fade_in); P(fade_out); P(curve); P(spread); P(feedback); P(mix);
         P(detune); P(reverb); P(decay); P(damp); P(dly_time); P(dly_fdbk); P(dly_tone); P(dly_mix);
         else if (!strcmp(argv[i], "quality")) p.quality = (uint8_t)v;
         else if (!strcmp(argv[i], "grains")) p.grains = (uint8_t)v;

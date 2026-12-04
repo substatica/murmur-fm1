@@ -41,6 +41,8 @@
  * morph; window then only sets the levelling's allowance for overlapping fades.
  * With CL_GRAIN_RATIO(ratio), each grain takes its own speed from the includer (DETUNE), used for its reading, its
  * size cap (not past the newest sample) and how far back it starts.
+ * With CL_RETUNE, sounding grains follow P->ratio as it changes (a pitch glide), each keeping its own detune and
+ * held under the speed that would read past the newest sample before it ends.
  * And every 64-bit multiply goes through CL_MULS / CL_MULU (signed / unsigned), which the includer may point at
  * noinline helpers: on the FM-1 a 64-bit multiply inlined among 16-bit loads can leave a register a bit off
  * (felucca-bsp docs/CPU.md); the grains' levelling multiplies in single-precision float instead.
@@ -107,6 +109,10 @@ typedef struct {
     int32_t ka, kr;                                   /* .. their slopes: 2^27 / share (0: none) */
     int32_t curve;                                    /* .. linear (0) to cosine (32768), Q15 */
 #endif
+#ifdef CL_RETUNE
+    uint32_t det;                                     /* (murmur) its speed against P->ratio when it started, Q16: its
+                                                       * own detune, kept when the pitch glides */
+#endif
 } cl_grain_t;
 typedef struct {
     cl_grain_t g[CL_NG];
@@ -167,6 +173,27 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
         thr = p > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)p;
         C->phasor = -1000;
     }
+#ifdef CL_RETUNE
+    /* (murmur) the sounding grains follow the pitch as it glides: each at P->ratio times its own detune, but never
+     * fast enough to read past the newest sample before it ends (the start's cap, kept as the speed changes): the
+     * ring samples ahead of it now, plus what the head writes while it plays, over the samples it has left */
+    for (i = 0; i < CL_NG; i++) {
+        cl_grain_t *g = &C->g[i];
+        uint32_t inc, left, ahead;
+        if (!g->on)
+            continue;
+        inc = (uint32_t)(CL_MULU(P->ratio, g->det) >> 16) / dn;
+        left = (0x80000000u - g->eph) / (g->einc ? g->einc : 1u) + 1u;   /* output samples it has left */
+        ahead = (head - (g->first + (g->ph >> 16)) - 2u) & mask;          /* ring samples to the head (2: the read
+                                                                           * and the one interpolated with it) */
+        if (ahead < mask / 2u) {                  /* (ahead of it, not wrapped round behind) */
+            uint64_t most = (((uint64_t)ahead + left / dn) << 16) / left;
+            if ((uint64_t)inc > most)
+                inc = (uint32_t)most;
+        }
+        g->inc = inc;
+    }
+#endif
     uint32_t held = 0;                                /* (murmur) free slots the cap withholds: not sounding */
     for (i = 0; i < CL_NG; i++)
         if (!C->g[i].on)
@@ -217,6 +244,9 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
             g->pre = (uint8_t)t;
             g->ph = 0;
             g->inc = ratio / dn;
+#ifdef CL_RETUNE
+            g->det = (uint32_t)(((uint64_t)ratio << 16) / (P->ratio ? P->ratio : 1u));
+#endif
             g->eph = 0;
             g->einc = 0x80000000u / (uint32_t)((gs & ~1) > 2 ? gs & ~1 : 2);
             if (ws >= 32768) {

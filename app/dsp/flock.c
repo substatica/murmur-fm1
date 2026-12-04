@@ -43,6 +43,10 @@ static struct {
     uint32_t rng, next, tick;
     float center, width;                          /* POSITION and WIDTH this chunk (0..1) */
     float form;                                   /* FORM this chunk (0..1) */
+    float morph;                                  /* MORPH this chunk (0..1; 0: FORM rules) */
+    uint8_t auto_a, auto_b;                       /* MORPH: from state a to state b (FL_FREE: the free flock) */
+    float auto_m, auto_hold, auto_hold_for;       /* .. how far (0..1), held how long, to hold how long (s) */
+    uint8_t shape_now;                            /* the formation nearest now (0..FL_SHAPES-1), for the screen */
     float strength;                               /* how far the birds are held to the formation (0 free .. 1) */
     float rot[3], flow;                           /* the formation's three rotation angles, its flow along the curve */
     uint8_t of_slot[FL_N];                        /* the bird each grain slot was started from */
@@ -91,7 +95,12 @@ static void flock_init(uint32_t seed)
         F.b[i].z = 0.0f;
         F.of_slot[i] = (uint8_t)i;
     }
-    F.form = F.strength = 0.0f;
+    F.form = F.strength = F.morph = 0.0f;
+    F.auto_a = F.auto_b = 0;                      /* (MORPH starts from the sphere, held briefly) */
+    F.auto_m = 1.0f;
+    F.auto_hold = 0.0f;
+    F.auto_hold_for = 2.0f;
+    F.shape_now = 0;
     F.rot[0] = F.rot[1] = F.rot[2] = F.flow = 0.0f;
     F.ax = F.ay = 0.0f;
     F.ph1 = 0.0f;
@@ -169,18 +178,62 @@ static void fl_form_map(float form, float *strength, float *shape)
     *shape = form <= 0.125f ? 0.0f : (form - 0.125f) / 0.875f * (float)(FL_SHAPES - 1);
 }
 
+/* MORPH: the flock wanders between the formations by itself. States 0..FL_SHAPES-1 the formations, FL_SHAPES the free
+ * flock; from one state to another (any other, at random) the birds glide straight there, eased in and out, then
+ * hold it. MORPH 0..1: the holds from ~12 s down to ~1 s, the glides from ~6 s down to ~1 s (each hold +-40 %, at
+ * random). Runs whatever SWIRL is (SWIRL moves the shapes; MORPH changes them) */
+#define FL_FREE FL_SHAPES
+static void fl_auto_step(float morph, float dt)
+{
+    if (F.auto_m < 1.0f) {                        /* gliding */
+        F.auto_m += dt / (0.8f + 5.2f * (1.0f - morph));
+        if (F.auto_m > 1.0f)
+            F.auto_m = 1.0f;
+        return;
+    }
+    F.auto_hold += dt;
+    if (F.auto_hold < F.auto_hold_for)
+        return;
+    F.auto_a = F.auto_b;                          /* the next destination: any other state */
+    F.auto_b = (uint8_t)((F.auto_a + 1u + (uint32_t)((fl_rand() + 0.5f) * (float)FL_SHAPES * 0.999f)) %
+                         (FL_SHAPES + 1u));
+    F.auto_m = 0.0f;
+    F.auto_hold = 0.0f;
+    F.auto_hold_for = (0.6f + 11.4f * (1.0f - morph)) * (1.0f + 0.8f * fl_rand());
+}
+
+/* the formation now: strength, and the two shapes morphed between (m: 0 all s0 .. 1 all s1) */
+static void fl_formation(float morph, float *strength, uint32_t *s0, uint32_t *s1, float *m)
+{
+    if (morph > 0.001f) {                         /* MORPH: between two states, eased */
+        float e = F.auto_m * F.auto_m * (3.0f - 2.0f * F.auto_m);
+        uint32_t a = F.auto_a, b = F.auto_b;
+        float sa = a == FL_FREE ? 0.0f : 1.0f, sb = b == FL_FREE ? 0.0f : 1.0f;
+        *strength = sa + (sb - sa) * e;
+        *s0 = a == FL_FREE ? b : a;               /* (to or from the free flock: one shape, faded in or out) */
+        *s1 = b == FL_FREE ? *s0 : b;
+        *m = e;
+    } else {                                      /* FORM: the knob, neighbours morphed */
+        float shape;
+        fl_form_map(F.form, strength, &shape);
+        *s0 = (uint32_t)shape;
+        *s1 = *s0 + 1u < FL_SHAPES ? *s0 + 1u : *s0;
+        *m = shape - (float)*s0;
+    }
+    F.shape_now = (uint8_t)(*m < 0.5f ? *s0 : *s1);
+}
+
 /* every bird's target: the formation (two morphed), turned about x, y and z, in perspective -> x, y in the window
  * and the stereo field (-1..1), z its depth */
-static void fl_targets(float shape, float t[FL_N][3])
+static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
 {
-    uint32_t i, s0 = (uint32_t)shape, s1 = s0 + 1u < FL_SHAPES ? s0 + 1u : s0;
-    float m = shape - (float)s0;
+    uint32_t i;
     float ca = fl_cos(F.rot[0]), sa = fl_sin(F.rot[0]), cb = fl_cos(F.rot[1]), sb = fl_sin(F.rot[1]);
     float cc = fl_cos(F.rot[2]), sc = fl_sin(F.rot[2]);
     for (i = 0; i < FL_N; i++) {
         float p[3], q[3], x, y, z, d;
         fl_shape(s0, i, F.flow, p);
-        if (m > 0.0f) {
+        if (m > 0.0f && s1 != s0) {
             fl_shape(s1, i, F.flow, q);
             p[0] += (q[0] - p[0]) * m;
             p[1] += (q[1] - p[1]) * m;
@@ -204,12 +257,14 @@ static void fl_targets(float shape, float t[FL_N][3])
 
 static void flock_step(float swirl)
 {
-    float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT, shape, tg[FL_N][3];
-    uint32_t i, j;
-    fl_form_map(F.form, &F.strength, &shape);
+    float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT, sm, tg[FL_N][3];
+    uint32_t i, j, s0, s1;
+    if (F.morph > 0.001f)
+        fl_auto_step(F.morph, dt);
+    fl_formation(F.morph, &F.strength, &s0, &s1, &sm);
     if (swirl <= 0.001f) {                        /* frozen in place; a formation still taken, still */
         if (F.strength > 0.0f) {
-            fl_targets(shape, tg);
+            fl_targets(s0, s1, sm, tg);
             for (i = 0; i < FL_N; i++) {
                 float kf = 0.12f * F.strength;
                 F.b[i].x += (tg[i][0] - F.b[i].x) * kf;
@@ -229,7 +284,7 @@ static void flock_step(float swirl)
         F.flow += dt * swirl * 1.2f;
         if (F.flow > 62.831853f)                  /* (a multiple of every curve's period) */
             F.flow -= 62.831853f;
-        fl_targets(shape, tg);
+        fl_targets(s0, s1, sm, tg);
     }
     k = swirl * swirl * 4.0f + swirl;             /* the forces' scale */
     k *= 1.0f - 0.85f * F.strength;               /* (held to a formation, the flock's own forces give way) */

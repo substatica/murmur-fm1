@@ -167,8 +167,8 @@ static void test_flock(void)
         moved += a[i].pos != b[i].pos || a[i].pan != b[i].pan;
     CHECK(moved == 0, "swirl 0: %u birds moved", moved);
 
-    p.width = 0.0f;                           /* no window: every bird at POSITION */
-    run(&p, 0.1, 1, 0.05, 0, &t);
+    p.width = 0.0f;                           /* no window: every bird at POSITION (after WIDTH's glide) */
+    run(&p, 0.5, 1, 0.05, 0, &t);
     gr_flock(a, GR_MAX_GRAINS);
     for (i = 0, outside = 0; i < n; i++)
         outside += abs((int)a[i].pos - 32767) > 2;
@@ -232,6 +232,87 @@ static void test_form(void)
     for (i = 0, s = 0; i < n; i++)
         s += a[i].depth != 0;
     CHECK(s > n / 2u, "FORM at SWIRL 0: only %u birds took a depth", s);
+}
+
+/* MORPH: the flock wanders between the formations by itself */
+static void test_morph(void)
+{
+    gr_params_t p;
+    gr_bird_t a[GR_MAX_GRAINS];
+    uint32_t t = 0, i, k, n, seen = 0, outside = 0, free_seen = 0, changes = 0, last = 99;
+    float st;
+    gr_defaults(&p);
+    p.position = 0.5f;
+    p.width = 0.3f;
+    p.swirl = 0.6f;
+    p.morph = 1.0f;                           /* (FORM 0: MORPH alone decides) */
+    gr_init(ring, RING_LOG2, 61);
+    run(&p, 3.5, 1, 0.5, 0, &t);              /* (the buffer full: the window as set) */
+    for (k = 0; k < 120u; k++) {              /* 30 s, looked at every quarter second */
+        uint32_t s;
+        run(&p, 0.25, 1, 0.1, 0, &t);
+        s = gr_form(&st);
+        seen |= st > 0.9f ? 1u << s : 0u;
+        free_seen += st < 0.1f;
+        changes += st > 0.9f && s != last;
+        if (st > 0.9f)
+            last = s;
+        n = gr_flock(a, GR_MAX_GRAINS);
+        for (i = 0; i < n; i++)
+            outside += a[i].pos < (uint16_t)(0.349 * 65535) || a[i].pos > (uint16_t)(0.651 * 65535);
+    }
+    CHECK(__builtin_popcount(seen) >= 4, "MORPH: only formations %02x held in 30 s", seen);
+    CHECK(changes >= 8u, "MORPH: only %u changes of formation in 30 s", changes);
+    CHECK(free_seen > 0u, "MORPH: never the free flock in 30 s");
+    CHECK(outside == 0u, "MORPH: %u bird-looks outside the window", outside);
+
+    p.morph = 0.0f;                           /* off again: FORM rules (0: the free flock, flat) */
+    run(&p, 1.0, 1, 0.1, 0, &t);
+    gr_form(&st);
+    CHECK(st == 0.0f, "MORPH off, FORM 0: strength %f", st);
+}
+
+/* PITCH glides, and a grain already sounding glides with it: one long grain on a frozen 220 Hz sine, PITCH up an
+ * octave a tenth of a second in; its zero crossings counted before, just after and late */
+static uint32_t crossings(const int32_t *lr, uint32_t a, uint32_t b)
+{
+    uint32_t n = 0;
+    for (; a + 1u < b; a++)
+        n += (lr[2u * a] < 0) != (lr[2u * a + 2u] < 0);
+    return n;
+}
+
+static void test_glide(void)
+{
+    static int32_t in[512], out[2u * 32768u];
+    gr_params_t p;
+    uint32_t t = 0, i, before, just_after, late;
+    gr_defaults(&p);
+    p.density = 0.5f;                         /* (no grains of their own) */
+    p.mix = 1.0f;
+    p.size = 1.0f;                            /* 32000 samples */
+    p.fade_in = p.fade_out = 0.05f;
+    p.position = 0.5f;
+    p.width = 0.0f;
+    gr_init(ring, RING_LOG2, 67);
+    for (i = 0; i < 4u * SR; i += 256u) {     /* the buffer full of the sine */
+        sine(in, t, 256);
+        t += 256;
+        gr_process(&p, in, out, 256);
+    }
+    p.freeze = 1;
+    p.trigger = 1;
+    gr_process(&p, NULL, out, 4410);          /* the grain, 0.1 s at pitch 0 */
+    p.trigger = 0;
+    p.pitch = 12.0f;
+    gr_process(&p, NULL, out + 2u * 4410u, 32768u - 4410u);
+    before = crossings(out, 600, 4400);       /* 3800 samples each */
+    just_after = crossings(out, 4410, 4410 + 3800);
+    late = crossings(out, 24000, 24000 + 3800);
+    CHECK(before > 30u, "glide: %u crossings before", before);
+    CHECK(late * 10u >= before * 18u && late * 10u <= before * 22u,
+          "glide: the sounding grain %u -> %u crossings (an octave: x2)", before, late);
+    CHECK(just_after * 10u < before * 16u, "glide: jumped at once (%u -> %u)", before, just_after);
 }
 
 /* the birds that sing are the ones the grains came from: some sing while grains sound */
@@ -499,6 +580,8 @@ int main(void)
     test_deterministic();
     test_flock();
     test_form();
+    test_morph();
+    test_glide();
     test_singing();
     test_quality();
     test_sound_from_the_start();
