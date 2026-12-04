@@ -122,8 +122,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     p.trigger = t != trig_done;
     trig_done = t;
     gr_process(&p, plat_usb_audio_in(), lr, n);
-    for (i = 0; i < 2u * n; i++)             /* MASTER */
-        lr[i] = (int32_t)(((int64_t)lr[i] * (int32_t)master_q12) >> 12);
+    {                                        /* MASTER, in float: no 64-bit multiply here (felucca-bsp docs/CPU.md) */
+        const float g = (float)master_q12 * (1.0f / 4096.0f);
+        for (i = 0; i < 2u * n; i++)
+            lr[i] = (int32_t)((float)lr[i] * g);
+    }
 }
 
 void app_panic(void) { panicked = 1; }

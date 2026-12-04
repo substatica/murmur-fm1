@@ -12,6 +12,15 @@
  * left half grains at a steady rate; TEXTURE's last quarter is the full bell. */
 #include "grain.h"
 
+/* 64-bit multiplies out of line: on the FM-1 a 64-bit multiply the compiler inlines among 16-bit loads (the ring is
+ * int16) can leave a register one bit off, and the firmware crashes (felucca-bsp docs/CPU.md). Each helper uses the
+ * product at once, so the multiply completes before any load that follows. Every one in this unit goes through them
+ * (cloud_dsp.c's by CL_MULS / CL_MULU); the build's check lists any that remain inlined */
+static __attribute__((noinline)) int64_t mul64s(int64_t a, int64_t b) { return a * b; }
+static __attribute__((noinline)) uint64_t mul64u(uint64_t a, uint64_t b) { return a * b; }
+#define CL_MULS(a, b) mul64s((int64_t)(a), (int64_t)(b))
+#define CL_MULU(a, b) mul64u((uint64_t)(a), (uint64_t)(b))
+
 #include "flock.c"
 #define CL_NG GR_MAX_GRAINS
 #define CL_CAP_MIN 1u                   /* turns on cloud_dsp.c's grain cap: cl_cap, from gr_params.grains */
@@ -227,13 +236,13 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     c.ratio = ratio_q16(p->pitch);
     d = (int32_t)(clamp01(p->density) * 65535.0f);
     c.steady = d < 32768;
-    c.overlap = d >= 34734 ? (int32_t)(((int64_t)(d - 34734) * 138936) >> 16)
-              : d <= 30802 ? (int32_t)(((int64_t)(30802 - d) * 138936) >> 16) : 0;
+    c.overlap = d >= 34734 ? (int32_t)(CL_MULS(d - 34734, 138936) >> 16)
+              : d <= 30802 ? (int32_t)(CL_MULS(30802 - d, 138936) >> 16) : 0;
     if (c.overlap > 65536)
         c.overlap = 65536;
     {
         int32_t tx = (int32_t)(clamp01(p->texture) * 65535.0f);
-        c.window = tx < 49152 ? (int32_t)(((int64_t)tx * 87359) >> 16) : 65536;
+        c.window = tx < 49152 ? (int32_t)(CL_MULS(tx, 87359) >> 16) : 65536;
     }
     c.spread = (int32_t)(clamp01(p->spread) * 65535.0f);
     c.trigger = p->trigger;
@@ -316,7 +325,7 @@ void gr_stats(gr_stats_t *s)
     s->active = on;
     s->head = G.w;
     s->ring_len = G.len;
-    s->seconds_x100 = (uint32_t)(((uint64_t)G.len << G.quality) * 100u / 44100u);
+    s->seconds_x100 = (uint32_t)(CL_MULU((uint64_t)G.len << G.quality, 100u) / 44100u);
     s->fill_q16 = (uint32_t)(((uint64_t)G.filled << 16) / G.len);
 }
 
@@ -330,7 +339,7 @@ uint32_t gr_grain_ages(uint16_t *age, uint32_t max)
             continue;
         at = g->first + (g->ph >> 16);
         back = (w - at) & G.mask;
-        age[k++] = (uint16_t)(((uint64_t)back * 65535u) >> (31u - __builtin_clz(G.len)));
+        age[k++] = (uint16_t)(CL_MULU(back, 65535u) >> (31u - __builtin_clz(G.len)));
     }
     return k;
 }

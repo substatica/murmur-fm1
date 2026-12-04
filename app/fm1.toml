@@ -16,5 +16,6 @@ repo = "https://github.com/substatica/murmur-fm1"
 licence = "GPL-3.0-only"
 credits = "Built on fm1-base and felucca-bsp; grains after Mutable Instruments Clouds (Emilie Gillet, MIT) as ported by KARMA; USB host audio after JIANT FM."
 title = "murmur"
+author = "substatica"
 description = "A live granular processor. Plug a class-compliant USB audio interface into the FM-1 (or play audio into it from a computer) and a flock of grains wheels through the last few seconds of sound like a murmuration of starlings: where each grain reads and where it sits in stereo follow the flock."
 tags = ["sampler", "ambient", "experimental"]   # (tools/firmware_json.py TAGS has no "effect")

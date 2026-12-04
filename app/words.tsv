@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # murmur's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://substatica.github.io/murmur-fm1/words/
 MURMUR	murmur
 POS	position
 DENS	density

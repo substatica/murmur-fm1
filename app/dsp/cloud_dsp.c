@@ -35,7 +35,16 @@
  * position and pan (murmur's flock, grain.c) instead of P->position and a random pan. Without it, unchanged.
  * And with CL_CAP_MIN, the levelling's count of sounding grains no longer includes the free slots the cap withholds
  * (it did: with the cap below CL_NG the scheduler believed those slots were playing and started too few grains).
+ * And every 64-bit multiply goes through CL_MULS / CL_MULU (signed / unsigned), which the includer may point at
+ * noinline helpers: on the FM-1 a 64-bit multiply inlined among 16-bit loads can leave a register a bit off
+ * (felucca-bsp docs/CPU.md); the grains' levelling multiplies in single-precision float instead.
  * Taken from KARMA (github.com/eatyourgreensstudio-dotcom/karma-fm1, de402c4, firmware/src/cloud_dsp.c). */
+#ifndef CL_MULS
+#define CL_MULS(a, b) ((int64_t)(a) * (int64_t)(b))
+#endif
+#ifndef CL_MULU
+#define CL_MULU(a, b) ((uint64_t)(a) * (uint64_t)(b))
+#endif
 #ifndef CL_NG
 #define CL_NG 12                                      /* grains at once */
 #endif
@@ -130,8 +139,8 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
 {
     uint8_t avail[CL_NG];
     uint32_t na = 0, i, t, thr, dn = P->down ? P->down : 1u;
-    uint64_t tg = (((uint64_t)(uint32_t)P->overlap * (uint32_t)P->overlap) >> 8) * (uint32_t)P->overlap >> 12;   /* ^3, Q28 */
-    uint64_t target28 = CL_NG * tg;                   /* how many grains it aims at, Q28 */
+    uint64_t tg = CL_MULU(CL_MULU((uint32_t)P->overlap, (uint32_t)P->overlap) >> 8, (uint32_t)P->overlap) >> 12;   /* ^3, Q28 */
+    uint64_t target28 = CL_MULU(CL_NG, tg);           /* how many grains it aims at, Q28 */
     int32_t target = (int32_t)(target28 >> 12), trig = P->trigger, gn, wg, active;   /* .. and Q16 */
     if (n > 32u)
         n = 32u;
@@ -159,29 +168,29 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
         int seed;
         C->phasor++;
         seed = (w < thr && target > C->num) || trig ||
-               (target28 && C->phasor >= 0 && (uint64_t)(uint32_t)C->phasor * target28 >= ((uint64_t)(uint32_t)C->hint << 12));
+               (target28 && C->phasor >= 0 && CL_MULU((uint32_t)C->phasor, target28) >= ((uint64_t)(uint32_t)C->hint << 12));
         if (na && seed) {                             /* ScheduleGrain + Grain::Start */
             cl_grain_t *g = &C->g[avail[--na]];
 #ifdef CL_FLOCK_NEXT                                  /* (murmur) where and how wide the grain is, from the flock: */
             int32_t f_pos, f_pan;                     /* f_pos Q16 0..65535 (as P->position), f_pan -32768..32767; */
             CL_FLOCK_NEXT(f_pos, f_pan, (uint32_t)(g - C->g));   /* the last: the grain's slot */
-            int32_t pan = 32768 + (int32_t)(((int64_t)P->spread * f_pan) >> 16);
+            int32_t pan = 32768 + (int32_t)(CL_MULS(P->spread, f_pan) >> 16);
 #define CL_POS f_pos
 #else
-            int32_t pan = 32768 + (int32_t)(((int64_t)P->spread * ((int32_t)(cl_word(&C->rng) >> 16) - 32768)) >> 16);
+            int32_t pan = 32768 + (int32_t)(CL_MULS(P->spread, (int32_t)(cl_word(&C->rng) >> 16) - 32768) >> 16);
 #define CL_POS P->position
 #endif
             int32_t gs8 = P->size << 8, gs, ws = P->window;                   /* the size: Q8 (hers: a float) */
             int64_t eaten, av;
             if (P->ratio > 65536u) {                  /* reading faster than it is written: not past the newest */
-                int32_t cap = (int32_t)((((uint64_t)(mask + 1u)) << 22) / P->ratio * dn);
+                int32_t cap = (int32_t)CL_MULU((((uint64_t)(mask + 1u)) << 22) / P->ratio, dn);
                 if (gs8 > cap)
                     gs8 = cap;
             }
             gs = gs8 >> 8;
-            eaten = (int64_t)((((uint64_t)(uint32_t)gs8 * P->ratio) >> 8) / dn);   /* Q16, of the recording's samples */
+            eaten = (int64_t)((CL_MULU((uint32_t)gs8, P->ratio) >> 8) / dn);   /* Q16, of the recording's samples */
             av = ((int64_t)(mask + 1u) << 16) - eaten - (int64_t)(((uint64_t)(uint32_t)gs8 << 8) / dn);
-            g->first = (head - (n - t) / dn - (uint32_t)((((av * CL_POS) >> 16) + eaten) >> 16)) & mask;
+            g->first = (head - (n - t) / dn - (uint32_t)(((CL_MULS(av, CL_POS) >> 16) + eaten) >> 16)) & mask;
 #undef CL_POS
             g->pre = (uint8_t)t;
             g->ph = 0;
@@ -241,15 +250,22 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
     /* the levelling: 1 / sqrt(grains - 1), more with the smooth windows that overlap */
     active = (int32_t)(CL_NG - na - held) << 16;      /* (murmur: less the withheld slots, which KARMA counted as
                                                        * sounding: below the cap's maximum no grain then started) */
-    C->num += active > C->num ? (int32_t)(((int64_t)(active - C->num) * 58982 + 65535) >> 16)   /* (it gets there: hers does) */
-                              : (int32_t)(((int64_t)(active - C->num) * 13107) >> 16);
+    C->num += active > C->num ? (int32_t)((CL_MULS(active - C->num, 58982) + 65535) >> 16)   /* (it gets there: hers does) */
+                              : (int32_t)(CL_MULS(active - C->num, 13107) >> 16);
     gn = C->num > 2 * 65536 ? (int32_t)(0xFFFFFFFFu / cl_isqrt((uint32_t)(C->num - 65536))) : 1 << 24;   /* Q24 */
     wg = 2 * P->window;
     wg = wg > 65536 ? 65536 : wg;                     /* (window gain - 1) */
-    gn = (int32_t)(((int64_t)gn * (65536 + (int32_t)(((int64_t)wg * P->overlap) >> 16))) >> 16);
-    for (t = 0; t < n; t++) {
-        C->norm += (int32_t)(((int64_t)(gn - C->norm) * 655) >> 16);
-        l[t] = (int32_t)(((int64_t)l[t] * C->norm) >> 24);
-        r[t] = (int32_t)(((int64_t)r[t] * C->norm) >> 24);
+    gn = (int32_t)(CL_MULS(gn, 65536 + (int32_t)(CL_MULS(wg, P->overlap) >> 16)) >> 16);
+    {                                                 /* (murmur: in float, no 64-bit multiply in the sample loop;
+                                                       * the same smoothing, 655 / 65536 a sample) */
+        float nf = (float)C->norm, gf = (float)gn;
+        for (t = 0; t < n; t++) {
+            float k;
+            nf += (gf - nf) * (655.0f / 65536.0f);
+            k = nf * (1.0f / 16777216.0f);
+            l[t] = (int32_t)((float)l[t] * k);
+            r[t] = (int32_t)((float)r[t] * k);
+        }
+        C->norm = (int32_t)nf;
     }
 }
