@@ -71,8 +71,13 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 
 - **Grains**: `cloud_dsp.c` is Mutable Instruments Clouds' granular player in fixed point, as KARMA ported it (MIT).
   Up to 24 grains (GRAINS caps it at run time, default 16). It keeps Clouds' scheduling: DENSITY's noon is silence,
-  the right half random grains, the left half grains at a steady rate. TEXTURE morphs the window from a clicky slab,
-  through a triangle, to a bell. SIZE runs 10 ms to 0.73 s (Clouds' fixed-point limit is just under 32,768 samples).
+  the right half random grains, the left half grains at a steady rate. SIZE runs 10 ms to 0.73 s (Clouds' fixed-point
+  limit is just under 32,768 samples).
+- **Grain envelope** (replaces Clouds' TEXTURE, which only morphed a symmetric window from clicky slab to bell):
+  **FADE IN** and **FADE OUT** are each fade's share of the grain (0 = instant; if they add up past 100 % they are
+  scaled to share it), and **CURVE** bends both from linear to cosine. A short fade in with a long fade out gives
+  plucked grains; the reverse gives swells that cut off. Computed per sample in fixed point inside `cl_play`
+  (`CL_FADES`); the levelling's allowance for overlapping grains follows how much of the grain fades.
 - **The murmuration** (`flock.c`): 24 birds, one per grain slot, fly in a 2-D space: x across the selected window of
   the buffer (POSITION ± WIDTH/2), y across the stereo field (scaled by SPREAD). Each new grain takes the next bird in
   turn, so its start position and pan come from where that bird is. The birds follow Reynolds' boids rules
@@ -91,13 +96,16 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 1. `CL_FLOCK_NEXT(pos, pan, slot)`: a hook so the includer chooses each grain's position and pan.
 2. A fix to the grain cap: with the cap below the compiled maximum, the free slots it withheld were counted as
    sounding grains, so the scheduler thought the target was met and started none. Found by `tests/grain_test.c`.
+3. `CL_FADES`: the grain envelope above, in place of the window's slab-to-bell morph.
+4. `CL_MULS` / `CL_MULU`: every 64-bit multiply through `noinline` helpers, and the levelling in float, for the
+   FM-1's CPU fault (felucca-bsp docs/CPU.md).
 
 ## 5. Controls and screen
 
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT / SEL, SELECT encoder | next / previous page: **GRAIN** (POS, SIZE, DENS, TEXT), **FLOCK** (WIDTH, SWIRL, SPREAD, PITCH), **OUT** (FDBK, MIX, QUAL, GRAINS) |
+| EDIT / SEL, SELECT encoder | next / previous page: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD), **OUT** (FDBK, MIX, QUAL) |
 | ALGO encoder | POSITION, on any page |
 | PRESET encoder | SWIRL, on any page |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
@@ -106,7 +114,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys; CC 20–31 the parameters in page order; CC 64 FREEZE |
+| MIDI | notes as keys; CC 20–33 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, FDBK, MIX, QUAL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the record head, the window shaded, the birds as dots, lit while a grain from

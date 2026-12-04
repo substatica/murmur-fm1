@@ -212,6 +212,84 @@ static void test_quality(void)
     }
 }
 
+/* one grain's envelope, measured: the buffer filled with a constant and frozen, no grains of their own (DENSITY at
+ * noon), one grain triggered; its output (L + R) is then its envelope times a constant. Returns the grain's length
+ * in samples; env[] gets the output from the trigger on */
+#define ENV_MAX 8192u
+static uint32_t one_grain(float fade_in, float fade_out, float curve, float *env)
+{
+    static int32_t in[512], out[2u * ENV_MAX];
+    gr_params_t p;
+    uint32_t i, t;
+    gr_defaults(&p);
+    p.density = 0.5f;
+    p.mix = 1.0f;
+    p.size = 0.5f;                            /* 441 x 72.5^0.5 = 3755 samples */
+    p.fade_in = fade_in;
+    p.fade_out = fade_out;
+    p.curve = curve;
+    p.width = 0.0f;
+    gr_init(ring, RING_LOG2, 23);
+    for (i = 0; i < 512u; i++)
+        in[i] = 2097152;                      /* a quarter of full scale */
+    for (t = 0; t < SR; t += 256u)            /* one second of it */
+        gr_process(&p, in, out, 256);
+    p.freeze = 1;
+    p.trigger = 1;
+    gr_process(&p, NULL, out, ENV_MAX);
+    for (i = 0; i < ENV_MAX; i++)
+        env[i] = (float)out[2u * i] + (float)out[2u * i + 1u];
+    return (uint32_t)(441.0 * pow(72.5, 0.5));
+}
+
+static float env_peak(const float *env, uint32_t n)
+{
+    float m = 0.0f;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        if (env[i] > m)
+            m = env[i];
+    return m;
+}
+
+#define NEAR(v, want, tol) (fabs((v) - (want)) <= (tol))
+static void test_envelope(void)
+{
+    static float env[ENV_MAX];
+    uint32_t n;
+    float pk;
+
+    n = one_grain(0.5f, 0.5f, 0.0f, env);     /* a triangle */
+    pk = env_peak(env, ENV_MAX);
+    CHECK(pk > 1e6f, "triangle: peak %f", pk);
+    CHECK(env[0] < 0.02f * pk, "triangle: starts at %f of the peak", env[0] / pk);
+    CHECK(NEAR(env[n / 4u] / pk, 0.5, 0.04), "triangle: %f at a quarter", env[n / 4u] / pk);
+    CHECK(NEAR(env[n / 2u] / pk, 1.0, 0.02), "triangle: %f at the middle", env[n / 2u] / pk);
+    CHECK(NEAR(env[3u * n / 4u] / pk, 0.5, 0.04), "triangle: %f at three quarters", env[3u * n / 4u] / pk);
+    CHECK(env[n + 64u] == 0.0f, "triangle: %f after its end", env[n + 64u] / pk);
+
+    n = one_grain(0.0f, 0.0f, 0.0f, env);     /* no fades: flat (a block) */
+    pk = env_peak(env, ENV_MAX);
+    CHECK(NEAR(env[1] / pk, 1.0, 0.02) && NEAR(env[n - 2u] / pk, 1.0, 0.02), "block: %f at the start, %f at the end",
+          env[1] / pk, env[n - 2u] / pk);
+
+    n = one_grain(0.1f, 0.6f, 0.0f, env);     /* a short fade in, a long fade out: plucked */
+    pk = env_peak(env, ENV_MAX);
+    CHECK(NEAR(env[n / 20u] / pk, 0.5, 0.05), "plucked: %f halfway up its fade in", env[n / 20u] / pk);
+    CHECK(NEAR(env[n / 5u] / pk, 1.0, 0.02), "plucked: %f between the fades", env[n / 5u] / pk);
+    CHECK(NEAR(env[7u * n / 10u] / pk, 0.5, 0.05), "plucked: %f halfway down its fade out", env[7u * n / 10u] / pk);
+
+    n = one_grain(0.9f, 0.9f, 0.0f, env);     /* fades past the grain: scaled to share it, a triangle again */
+    pk = env_peak(env, ENV_MAX);
+    CHECK(NEAR(env[n / 4u] / pk, 0.5, 0.04) && NEAR(env[n / 2u] / pk, 1.0, 0.02), "shared fades: %f, %f",
+          env[n / 4u] / pk, env[n / 2u] / pk);
+
+    n = one_grain(0.5f, 0.5f, 1.0f, env);     /* cosine fades: (1 - cos(pi x)) / 2 */
+    pk = env_peak(env, ENV_MAX);
+    CHECK(NEAR(env[n / 8u] / pk, 0.146, 0.03), "cosine: %f at an eighth (0.146)", env[n / 8u] / pk);
+    CHECK(NEAR(env[n / 4u] / pk, 0.5, 0.04), "cosine: %f at a quarter", env[n / 4u] / pk);
+}
+
 /* straight after power-on the buffer is mostly empty: the grains still sound within the first half second */
 static void test_sound_from_the_start(void)
 {
@@ -260,6 +338,7 @@ int main(void)
     test_singing();
     test_quality();
     test_sound_from_the_start();
+    test_envelope();
     test_pitch_and_feedback_stay_finite();
     if (failures) {
         printf("grain_test: %d failure(s)\n", failures);

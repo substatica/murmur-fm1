@@ -4,7 +4,9 @@
 MURMUR	murmur
 POS	position
 DENS	density
-TEXT	texture
+FADE IN	fade in
+FADE OUT	fade out
+ENV	envelope
 FDBK	feedback
 FRZ	freeze
 USB IN	USB input

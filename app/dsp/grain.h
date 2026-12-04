@@ -22,7 +22,9 @@ typedef struct {
     float size;       /* 0..1: grain length, 10 ms .. 0.73 s, exponential */
     float pitch;      /* semitones, -48..+48 (knob + keys), fractional allowed */
     float density;    /* 0..1: 0.5 = no new grains; above: more at random times; below: more at a steady rate */
-    float texture;    /* 0..1: grain window, clicky slab .. triangle .. smooth bell */
+    float fade_in;    /* 0..1: the grain's envelope: the share of the grain spent fading in (0: at once) */
+    float fade_out;   /* 0..1: .. and fading out (the two scaled to share the grain if they add up past 1) */
+    float curve;      /* 0..1: the fades' shape, linear .. cosine */
     float spread;     /* 0..1: random stereo placement */
     float feedback;   /* 0..1: the cloud written back into the buffer (soft-limited, low end removed) */
     float mix;        /* 0..1: dry .. wet */

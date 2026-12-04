@@ -24,22 +24,28 @@
 static int16_t ring[1u << RING_LOG2] PLAT_POOL;
 
 /* ------------------------------------------------------------ parameters --- */
-enum { P_POS, P_SIZE, P_DENS, P_TEXT, P_WIDTH, P_SWIRL, P_SPREAD, P_PITCH, P_FDBK, P_MIX, P_QUAL, P_GRAINS, NP };
+/* the parameters, in page order (MIDI CC 20.. follow it) */
+enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_FDBK, P_MIX,
+       P_QUAL, NP };
 static const struct {
     const char *name;
     uint8_t max, def;
 } PD[NP] = {
-    {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"TEXT", 127, 76},
-    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"PITCH", 96, 48},
-    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0}, {"GRAINS", GR_MAX_GRAINS, 16},
+    {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
+    {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76},
+    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
 };
-#define NPAGES 3u
-static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "FLOCK", "OUT"};
-static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_TEXT},
-                                        {P_WIDTH, P_SWIRL, P_SPREAD, P_PITCH},
-                                        {P_FDBK, P_MIX, P_QUAL, P_GRAINS}};
+#define NONE 0xFFu                           /* an empty knob on a page */
+#define NPAGES 4u
+static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "OUT"};
+static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
+                                        {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
+                                        {P_WIDTH, P_SWIRL, P_SPREAD, NONE},
+                                        {P_FDBK, P_MIX, P_QUAL, NONE}};
 
-#define SET_MAGIC 0x4D524D31u                /* "MRM1": another magic (or a bad value) loads the defaults */
+#define SET_MAGIC 0x4D524D32u                /* "MRM2" (MRM1 had TEXTURE): another magic (or a bad value) loads the
+                                              * defaults */
 typedef struct {
     uint32_t magic;
     uint8_t v[NP];
@@ -66,7 +72,9 @@ static void params_apply(void)
     p.position = v01(P_POS);
     p.size = v01(P_SIZE);
     p.density = v01(P_DENS);
-    p.texture = v01(P_TEXT);
+    p.fade_in = v01(P_FIN);
+    p.fade_out = v01(P_FOUT);
+    p.curve = v01(P_CURVE);
     p.width = v01(P_WIDTH);
     p.swirl = v01(P_SWIRL);
     p.spread = v01(P_SPREAD);
@@ -189,6 +197,16 @@ static void value_text(uint32_t p, char *b)
         break;
     case P_GRAINS:
         int_text((int32_t)v, b, 0);
+        break;
+    case P_CURVE:                            /* linear .. cosine */
+        if (v == 0u)
+            text_cat(b, "LINEAR");
+        else if (v == PD[p].max)
+            text_cat(b, "COSINE");
+        else {
+            int_text((int32_t)(v * 100u / PD[p].max), b, 0);
+            text_cat(b, "%");
+        }
         break;
     case P_DENS:                             /* Clouds' density: noon none, left steady, right random */
         if (v >= 60u && v <= 67u)
@@ -357,8 +375,8 @@ static void input(void)
         default: break;
         }
     }
-    for (i = 0; i < 4u; i++)                 /* K1..K4: the page's four */
-        if ((e = plat_enc(EN_K1 + (int)i)) != 0)
+    for (i = 0; i < 4u; i++)                 /* K1..K4: the page's four (an empty knob: its turns dropped) */
+        if ((e = plat_enc(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE)
             param_step(PAGE[set.page][i], e);
     if ((e = plat_enc(EN_ALGO)) != 0)
         param_step(P_POS, e);
@@ -436,7 +454,27 @@ static void draw_view(void)
     cv_blit(0, VIEW_Y);
 }
 
-/* the page's four parameters: name, value, a bar */
+/* a grain's envelope at x (0..1 through the grain), as cloud_dsp.c's CL_FADES makes it: 0..1 */
+static float envelope_at(float x)
+{
+    float fi = v01(P_FIN), fo = v01(P_FOUT), c = v01(P_CURVE), e = 1.0f;
+    if (fi + fo > 1.0f) {                    /* they share the grain */
+        float s = fi + fo;
+        fi /= s;
+        fo = 1.0f - fi;
+    }
+    if (x < fi)
+        e = x / fi;
+    if (1.0f - x < fo && (1.0f - x) / fo < e)
+        e = (1.0f - x) / fo;
+    {                                        /* toward the cosine: (1 - cos(pi e)) / 2 = sin^2(pi e / 2) */
+        float s = fm_sinf(e * 1.5707963f);
+        e += c * (s * s - e);
+    }
+    return e;
+}
+
+/* the page's four parameters: name, value, a bar; on ENV, the grain's envelope under them */
 static void draw_params(void)
 {
     uint32_t i, now = plat_ms();
@@ -445,10 +483,22 @@ static void draw_params(void)
     for (i = 0; i < NPAGES; i++) {           /* the pages' names, this one lit */
         cv_text(8 + (int32_t)i * 60, 0, &FONT_XS, PAGE_NAME[i], i == set.page ? C_WHITE : C_DIM);
     }
+    if (set.page == 1u) {                    /* ENV: the envelope, 12 px tall across the band's foot */
+        int32_t x, py = -1;
+        for (x = 0; x < 232; x++) {
+            int32_t y = 79 - (int32_t)(envelope_at((float)x / 231.0f) * 11.0f + 0.5f);
+            if (py >= 0)
+                cv_line(4 + x - 1, py, 4 + x, y, C_HI);
+            py = y;
+        }
+    }
     for (i = 0; i < 4u; i++) {
         uint32_t p = PAGE[set.page][i];
         int32_t x = 4 + (int32_t)i * 59, wbar = 54;
-        int lit = ui.touched_at[p] && now - ui.touched_at[p] < 400u;
+        int lit;
+        if (p == NONE)
+            continue;
+        lit = ui.touched_at[p] && now - ui.touched_at[p] < 400u;
         cv_text(x, 20, &FONT_XS, PD[p].name, lit ? C_HI : C_GRAY);
         value_text(p, t);
         cv_text(x, 36, &FONT_S, t, lit ? C_WHITE : C_HI);

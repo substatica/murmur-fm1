@@ -35,6 +35,9 @@
  * position and pan (murmur's flock, grain.c) instead of P->position and a random pan. Without it, unchanged.
  * And with CL_CAP_MIN, the levelling's count of sounding grains no longer includes the free slots the cap withholds
  * (it did: with the cap below CL_NG the scheduler believed those slots were playing and started too few grains).
+ * With CL_FADES, each grain's envelope is two fades (in and out, each a share of the grain) and a curve between
+ * linear and cosine, set per grain from cl_par_t's fade_in, fade_out and curve, instead of window's slab-to-bell
+ * morph; window then only sets the levelling's allowance for overlapping fades.
  * And every 64-bit multiply goes through CL_MULS / CL_MULU (signed / unsigned), which the includer may point at
  * noinline helpers: on the FM-1 a 64-bit multiply inlined among 16-bit loads can leave a register a bit off
  * (felucca-bsp docs/CPU.md); the grains' levelling multiplies in single-precision float instead.
@@ -96,6 +99,11 @@ typedef struct {
     uint32_t first, ph, inc;                          /* where it reads: the start, the way from it and the speed (Q16) */
     uint32_t eph, einc;                               /* its window: 0 .. 2 (Q30) */
     int32_t slope, smooth;                            /* the window's shape: a slab's edge (Q12), or how much of the bell (Q15) */
+#ifdef CL_FADES
+    int32_t fa, fr;                                   /* (murmur) the fade in's and the fade out's share of the grain, Q15 */
+    int32_t ka, kr;                                   /* .. their slopes: 2^27 / share (0: none) */
+    int32_t curve;                                    /* .. linear (0) to cosine (32768), Q15 */
+#endif
 } cl_grain_t;
 typedef struct {
     cl_grain_t g[CL_NG];
@@ -115,6 +123,11 @@ typedef struct {                                      /* her Parameters, Q16 0..
     uint8_t steady;                                   /* grains at a steady rate (her deterministic seed), else at random */
     uint8_t trigger;                                  /* one grain now */
     uint8_t down;                                     /* the recording runs this many times slower than the output (0: 1) */
+#ifdef CL_FADES
+    int32_t fade_in, fade_out;                        /* (murmur) the envelope instead of window's shape: each fade's share
+                                                       * of the grain, Q15 (scaled to share it when they add up past 1) */
+    int32_t curve;                                    /* (murmur) the fades linear (0) .. cosine (32768), Q15 */
+#endif
 } cl_par_t;
 
 static inline uint32_t cl_word(uint32_t *r)           /* stmlib Random::GetWord */
@@ -204,6 +217,21 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
                 g->smooth = 0;
                 g->slope = (int32_t)((2048u << 16) / (uint32_t)(ws + 655));   /* 0.5 / (ws + 0.01), Q12 */
             }
+#ifdef CL_FADES
+            {                                         /* (murmur) the grain's envelope: its fades and their curve */
+                int32_t fi = P->fade_in < 0 ? 0 : P->fade_in, fo = P->fade_out < 0 ? 0 : P->fade_out;
+                if (fi + fo > 32768) {                /* they share the grain */
+                    int32_t s = fi + fo;
+                    fi = fi * 32768 / s;              /* (fi <= 32768: no overflow) */
+                    fo = 32768 - fi;
+                }
+                g->fa = fi;
+                g->fr = fo;
+                g->ka = fi ? (1 << 27) / fi : 0;
+                g->kr = fo ? (1 << 27) / fo : 0;
+                g->curve = P->curve < 0 ? 0 : P->curve > 32768 ? 32768 : P->curve;
+            }
+#endif
             pan = pan < 0 ? 0 : pan > 65536 ? 65536 : pan;
             g->gl = (int16_t)cl_tab(CL_SIN, pan >> 1);
             g->gr = (int16_t)cl_tab(CL_SIN, (65536 - pan) >> 1);
@@ -223,6 +251,22 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
         ph = g->ph;
         eph = g->eph;
         for (; t < n; t++) {
+#ifdef CL_FADES
+            /* (murmur) x: how far into the grain (Q15), y: how far from its end; each fade a straight line over its
+             * share (x * 2^27 / share >> 12: under 2^27, no overflow), the lower of the two, then bent toward the
+             * cosine by curve */
+            int32_t x = (int32_t)(eph >> 16), y = 32768 - x, e = 32768, s, a, b;
+            uint32_t k;
+            if (x < g->fa)
+                e = (x * g->ka) >> 12;
+            if (y < g->fr) {
+                int32_t e2 = (y * g->kr) >> 12;
+                if (e2 < e)
+                    e = e2;
+            }
+            if (g->curve)
+                e += (g->curve * (cl_tab(CL_WIN, e) - e)) >> 15;
+#else
             int32_t e = (int32_t)((eph < 0x40000000u ? eph : 0x80000000u - eph) >> 15), s, a, b;
             uint32_t k;
             if (g->smooth)
@@ -230,6 +274,7 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
             else if (g->slope) {
                 e = e >= (32768 << 12) / g->slope ? 32768 : (e * g->slope) >> 12;
             }
+#endif
             eph += g->einc;
             if (eph >= 0x80000000u) {
                 g->on = 0;

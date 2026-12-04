@@ -9,7 +9,8 @@
  *   2. the grains (cloud_dsp.c, Clouds' GranularSamplePlayer in fixed point) read the ring;
  *   3. dry and wet are crossfaded (equal-ish power) into the output.
  * Knob mapping after Clouds (and KARMA's port of it): DENSITY's noon is silence, the right half random grains, the
- * left half grains at a steady rate; TEXTURE's last quarter is the full bell. */
+ * left half grains at a steady rate. Each grain's envelope is murmur's: FADE IN, FADE OUT and CURVE (cloud_dsp.c
+ * CL_FADES), in place of Clouds' TEXTURE. */
 #include "grain.h"
 
 /* 64-bit multiplies out of line: on the FM-1 a 64-bit multiply the compiler inlines among 16-bit loads (the ring is
@@ -26,6 +27,7 @@ static __attribute__((noinline)) uint64_t mul64u(uint64_t a, uint64_t b) { retur
 #define CL_CAP_MIN 1u                   /* turns on cloud_dsp.c's grain cap: cl_cap, from gr_params.grains */
 static uint8_t cl_cap = CL_NG;
 #define CL_FLOCK_NEXT(pos, pan, slot) flock_next(&(pos), &(pan), (slot))   /* each grain from the flock (flock.c) */
+#define CL_FADES                        /* each grain's envelope: FADE IN, FADE OUT, CURVE (cloud_dsp.c) */
 #include "cloud_dsp.c"
 
 #define CHUNK 32u                       /* cl_play's most */
@@ -122,7 +124,9 @@ void gr_defaults(gr_params_t *p)
     p->size = 0.45f;
     p->pitch = 0.0f;
     p->density = 0.75f;
-    p->texture = 0.6f;
+    p->fade_in = 0.5f;                            /* a smooth bell, as Clouds' TEXTURE near its top */
+    p->fade_out = 0.5f;
+    p->curve = 0.7f;
     p->spread = 0.6f;
     p->feedback = 0.0f;
     p->mix = 0.6f;
@@ -240,9 +244,13 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
               : d <= 30802 ? (int32_t)(CL_MULS(30802 - d, 138936) >> 16) : 0;
     if (c.overlap > 65536)
         c.overlap = 65536;
-    {
-        int32_t tx = (int32_t)(clamp01(p->texture) * 65535.0f);
-        c.window = tx < 49152 ? (int32_t)(CL_MULS(tx, 87359) >> 16) : 65536;
+    {   /* the envelope (CL_FADES); window now only tells the levelling how much of the grain fades: as Clouds',
+         * whose triangle (all fade) is window 0.5 and gets the full allowance for overlapping grains */
+        float fi = clamp01(p->fade_in), fo = clamp01(p->fade_out), s = fi + fo > 1.0f ? 1.0f : fi + fo;
+        c.fade_in = (int32_t)(fi * 32768.0f);
+        c.fade_out = (int32_t)(fo * 32768.0f);
+        c.curve = (int32_t)(clamp01(p->curve) * 32768.0f);
+        c.window = (int32_t)(s * 32768.0f);
     }
     c.spread = (int32_t)(clamp01(p->spread) * 65535.0f);
     c.trigger = p->trigger;
