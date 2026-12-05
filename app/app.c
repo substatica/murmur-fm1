@@ -80,7 +80,7 @@ static const struct {
     {"DRIVE", 127, 50}, {"TYPE", 3, 0}, {"TONE", 127, 90}, {"LEVEL", 127, 0},
     {"RATE", 127, 64}, {"DEPTH", 127, 64}, {"MIX", 127, 0},
     {"RATE", 127, 50}, {"DEPTH", 127, 0}, {"SHAPE", 5, 0}, {"DEST", NLDEST - 1u, 0},
-    {"RATE", 127, 64}, {"INTERVAL", NARPS - 1u, 2}, {"DIR", 3, 2},
+    {"RATE", 127, 83}, {"INTERVAL", NARPS - 1u, 2}, {"DIR", 3, 2},   /* (RATE 83: ~3 Hz) */
 };
 static const char *const DRTYPE_NAME[4] = {"SOFT", "HARD", "FOLD", "BITS"};
 /* the LFO: its shapes, and what it can move (DEST: an index into LFO_DEST; the switches, the options, GAIN and its
@@ -218,7 +218,8 @@ static const uint8_t ARP_N[NARPS] = {2, 3, 3, 3, 4, 4, 4, 5, 5, 6};
 static const int8_t ARP_ST[NARPS][6] = {{0, 12}, {0, 12, 24}, {0, 7, 12}, {0, 5, 12}, {0, 4, 7, 12}, {0, 3, 7, 12},
                                         {0, 5, 7, 12}, {0, 4, 7, 11, 12}, {0, 3, 7, 10, 12}, {0, 2, 4, 7, 9, 12}};
 static const char *const ADIR_NAME[4] = {"UP", "DOWN", "UP+DN", "RANDOM"};
-#define ARP_HZ(v) (0.5f * fm_exp2f((float)((v) - 1u) / 126.0f * 5.3219f))   /* RATE 1..127: 0.5 .. 20 Hz (0: GRAIN) */
+#define ARP_HZ(v) (0.1f * fm_exp2f((float)((v) - 1u) / 126.0f * 7.6439f))   /* RATE 1..127: 0.1 .. 20 Hz (0: GRAIN);
+                                                                              * a step every 10 s at the slowest */
 
 /* the notes held, for the engine: the keys (by the scale, from C4 = key 7, and the octave) then MIDI's */
 static void notes_fill(gr_params_t *p)
@@ -772,7 +773,7 @@ static void value_text(uint32_t p, char *b)
     case P_ADIR:
         text_cat(b, ADIR_NAME[v & 3u]);
         break;
-    case P_ARATE:                            /* GRAIN (a step a new grain), then 0.5 .. 20 Hz */
+    case P_ARATE:                            /* GRAIN (a step a new grain), then 0.1 .. 20 Hz */
         if (v)
             num1_text(ARP_HZ(v), b, "Hz");
         else
