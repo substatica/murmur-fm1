@@ -400,6 +400,13 @@ void app_say(const char *a, const char *b)
     }
 }
 
+/* a parameter that does nothing in this MODE: FORM and MORPH in FWD / REV (the flock's), SPEED in MURMUR (the
+ * playhead's). Its knob is ignored and the screen greys it; MIDI may still set it, for when the MODE changes */
+static int param_off(uint32_t p)
+{
+    return set.v[P_MODE] ? p == P_FORM || p == P_MORPH : p == P_SPEED;
+}
+
 static void param_step(uint32_t p, int32_t e)
 {
     int32_t step = e * ((e > 2 || e < -2) && PD[p].max > 24u ? 4 : 1);   /* a fast turn moves further */
@@ -540,7 +547,7 @@ static void input(void)
         }
     }
     for (i = 0; i < 4u; i++)                 /* K1..K4: the page's four (an empty knob: its turns dropped) */
-        if ((e = plat_enc(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE)
+        if ((e = plat_enc(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE && !param_off(PAGE[set.page][i]))
             param_step(PAGE[set.page][i], e);
     if ((e = plat_enc(EN_ALGO)) != 0)
         param_step(P_POS, e);
@@ -735,6 +742,12 @@ static void draw_params(void)
         int lit;
         if (p == NONE)
             continue;
+        if (param_off(p)) {                  /* not in this MODE: greyed, "--", its knob does nothing */
+            cv_text(x, 20, &FONT_XS, PD[p].name, C_DIM);
+            cv_text(x, 36, &FONT_S, "--", C_DIM);
+            cv_rect(x, 62, wbar, 4, C_LINE);
+            continue;
+        }
         lit = ui.touched_at[p] && now - ui.touched_at[p] < 400u;
         cv_text(x, 20, &FONT_XS, PD[p].name, lit ? C_HI : C_GRAY);
         value_text(p, t);
