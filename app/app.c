@@ -217,9 +217,14 @@ static void int_text(int32_t v, char *b, int plus)
     *b = 0;
 }
 
-/* FORM as flock.c reads it (fl_form_map): how strongly the formation holds (0..1), and the nearest formation (0..5) */
-#define NFORMS 6
-static const char *const FORM_NAME[NFORMS] = {"SPHERE", "TORUS", "HELIX", "KNOT", "CUBE", "LISSA"};
+/* FORM as flock.c reads it (fl_form_map): how strongly the formation holds (0..1), and the nearest formation */
+#define NFORMS GR_FORMS
+static const char *const FORM_NAME[NFORMS] = {"SPHERE", "TORUS", "HELIX", "KNOT", "CUBE", "LISSA",
+                                              "WAVE", "GYRO", "BLOOM", "VORTEX", "GALAXY"};
+/* the view's faint lines along each formation: 0 none (points: SPHERE, CUBE, WAVE, GYRO), 1 bird to bird, 2 every
+ * other bird (two strands: HELIX, GALAXY); OPEN: the ends not joined */
+#define OPEN 0x80u
+static const uint8_t FORM_LINE[NFORMS] = {0, 1, 2 | OPEN, 1, 0, 1, 0, 0, 1, 1 | OPEN, 2 | OPEN};
 static uint32_t form_nearest(float *strength)
 {
     float f = v01(P_FORM), s = f <= 0.125f ? 0.0f : (f - 0.125f) / 0.875f * (float)(NFORMS - 1);
@@ -742,8 +747,7 @@ static void glow_step(const gr_bird_t *b, uint32_t nb)
     }
 }
 
-/* the birds at (bx, by) on the canvas: FORM's curves joined faintly (TORUS, KNOT and LISSA round their loop, HELIX
- * along each strand: every other bird; not the SPHERE's or the CUBE's points), then far to near, near ones bigger,
+/* the birds at (bx, by) on the canvas: FORM's curves joined faintly (FORM_LINE), then far to near, near ones bigger,
  * grey (far: dimmer), white as they sing (glow). The view and the intro both draw them so */
 #define BIRDS_MAX 64u
 static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const int32_t *by, const float *gl,
@@ -754,13 +758,13 @@ static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const
     uint32_t k = gr_form(&st), i, j;
     if (nb > BIRDS_MAX)
         nb = BIRDS_MAX;
-    if (lines && st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
-        uint32_t step = k == 2u ? 2u : 1u;
+    if (lines && st > 0.5f && k < NFORMS && (FORM_LINE[k] & 3u)) {
+        uint32_t step = FORM_LINE[k] & 3u;
         for (i = 0; i < nb; i++) {
             j = i + step;
             if (j >= nb) {
-                if (k == 2u)
-                    continue;                 /* (a helix's strands end) */
+                if (FORM_LINE[k] & OPEN)
+                    continue;                 /* (a strand's end) */
                 j -= nb;
             }
             cv_line(bx[i], by[i], bx[j], by[j], C_LINE);

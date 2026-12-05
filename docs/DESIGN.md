@@ -102,8 +102,11 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   stretches and compresses. Cost: one update per 128 frames (~344 Hz), O(n²) separation over 24 birds.
 - **FORM** (the flock in 3D): the birds get a depth. The first eighth of the knob draws them from the free flock into
   a formation; the rest morphs continuously through **SPHERE** (a Fibonacci spiral), **TORUS** (a coil five times
-  round a ring), **HELIX** (two strands), **KNOT** (a trefoil), **CUBE** (corners, edges, faces) and **LISSAJOUS**
-  (3:2:5). The birds flow along the curves, and the formation tumbles about three axes and is seen in perspective,
+  round a ring), **HELIX** (two strands), **KNOT** (a trefoil), **CUBE** (corners, edges, faces), **LISSAJOUS**
+  (3:2:5), and five that move within themselves as well: **WAVE** (a 6×4 sheet, a ripple running across it),
+  **GYRO** (three crossed rings, each spinning its own way), **BLOOM** (six petals, cupping open and closed),
+  **VORTEX** (a spinning funnel, faster at its narrow end) and **GALAXY** (a two-armed spiral disc, its arms winding
+  and unwinding). The birds flow along the curves, and the formation tumbles about three axes and is seen in perspective,
   all at SWIRL's pace (at SWIRL 0 it holds still, but still forms). Each bird is pulled to its place in about 25 ms,
   the boids' own forces giving way. The projection is what sounds: x where in the window the grain reads, y its
   pan, and **depth its level** (near 1.0, far 0.6), so a turning shape brings grains forward and back. FORM 0 is

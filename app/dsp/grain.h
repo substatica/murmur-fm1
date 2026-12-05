@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #define GR_MAX_GRAINS 24u          /* compiled-in maximum; gr_params.grains caps it at run time */
+#define GR_FORMS 11u               /* FORM's formations: SPHERE TORUS HELIX KNOT CUBE LISSA WAVE GYRO BLOOM VORTEX GALAXY */
 #define GR_QUALITIES 3u            /* buffer rate: full, 1/2, 1/4 (the length doubles each step) */
 
 typedef struct {
@@ -89,7 +90,7 @@ typedef struct {
     int16_t wx;       /* its place across the window: -32767 (the newest edge) .. 32767 (the oldest); for the intro */
 } gr_bird_t;
 uint32_t gr_flock(gr_bird_t *b, uint32_t max);
-/* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. 5 LISSAJOUS, and how
+/* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. GR_FORMS - 1, and how
  * strongly it holds (0: the free flock .. 1) */
 uint32_t gr_form(float *strength);
 /* FORWARD / REVERSE: the playhead's place in the buffer, 0 = newest .. 65535 = oldest (as gr_bird_t.pos); -1 in FLOCK */

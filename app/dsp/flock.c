@@ -14,7 +14,10 @@
  *
  * FORM: the flock in 3D. Turned up from 0 the birds are drawn from the free murmuration into a formation (the
  * first eighth of the knob), then through a series of them, morphing from one to the next: SPHERE, TORUS (a coil
- * round a ring), HELIX (a double one), KNOT (a trefoil), CUBE, LISSAJOUS (a 3D Lissajous figure). The birds flow
+ * round a ring), HELIX (a double one), KNOT (a trefoil), CUBE, LISSAJOUS (a 3D Lissajous figure), WAVE (a sheet
+ * with a ripple running across it), GYRO (three crossed rings, each spinning its own way), BLOOM (six petals,
+ * cupping open and closed), VORTEX (a spinning funnel, faster at its narrow end), GALAXY (a two-armed spiral disc,
+ * its arms winding and unwinding). The birds flow
  * along the curves, the formation tumbles about three axes, and it is seen in perspective; SWIRL sets the speed of
  * all of it. The projection is what sounds: x where the grain reads, y its pan, and its depth z its level (near:
  * full, far: 0.6). At FORM 0 nothing of this applies: the free flock, flat, at full level, as before. */
@@ -29,7 +32,7 @@
 #define FL_SEP 0.05f                             /* away from close neighbours .. */
 #define FL_SEP_R2 0.12f                          /* .. closer than sqrt of this (about a sixth of the window) */
 
-#define FL_SHAPES 6                              /* SPHERE TORUS HELIX KNOT CUBE LISSAJOUS */
+#define FL_SHAPES GR_FORMS                       /* SPHERE TORUS HELIX KNOT CUBE LISSAJOUS WAVE GYRO BLOOM VORTEX GALAXY */
 
 typedef struct {
     float x, y, vx, vy;
@@ -140,7 +143,8 @@ static const int8_t FL_CUBE[24][3] = {
 };
 _Static_assert(FL_N == 24, "FL_CUBE has a point a bird");
 
-/* bird i's place on formation s (0..FL_SHAPES-1), the birds flowing along it by `flow` (radians); about +-0.85 */
+/* bird i's place on formation s (0..FL_SHAPES-1), the birds flowing along it by `flow` (radians); about +-0.85.
+ * (flow wraps at 20 pi: every multiple of it here is a multiple of 0.1, so nothing jumps at the wrap) */
 static void fl_shape(uint32_t s, float fi, float flow, float *p)   /* fi: the place along it, 0 .. FL_N (fractional) */
 {
     uint32_t i = (uint32_t)fi % FL_N;
@@ -182,10 +186,52 @@ static void fl_shape(uint32_t s, float fi, float flow, float *p)   /* fi: the pl
         p[1] = 0.5f * (float)FL_CUBE[i][1];
         p[2] = 0.5f * (float)FL_CUBE[i][2];
         break;
-    default: {                                    /* LISSAJOUS: 3 : 2 : 5, its phases drifting */
+    case 5: {                                     /* LISSAJOUS: 3 : 2 : 5, its phases drifting */
         p[0] = 0.8f * fl_sin(3.0f * th + flow);
         p[1] = 0.8f * fl_sin(2.0f * th);
         p[2] = 0.8f * fl_sin(5.0f * th + 0.7f * flow);
+        break;
+    }
+    case 6: {                                     /* WAVE: a 6 x 4 sheet, a ripple running across it on a slant */
+        float c = (float)(i % 6u), r = (float)(i / 6u), x = -0.75f + 0.3f * c, z = -0.45f + 0.3f * r;
+        p[0] = x;
+        p[1] = 0.32f * fl_sin(2.6f * x + 1.8f * z - 2.0f * flow);
+        p[2] = z;
+        break;
+    }
+    case 7: {                                     /* GYRO: three crossed rings of 8, each spinning, the middle one the
+                                                   * other way and faster */
+        uint32_t k = i / 8u;
+        float a = 6.2831853f * (fi - (float)(k * 8u)) / 8.0f + flow * (k == 0u ? 1.0f : k == 1u ? -1.5f : 0.7f);
+        float ca = 0.72f * fl_cos(a), sa = 0.72f * fl_sin(a);
+        p[0] = k == 2u ? 0.0f : ca;
+        p[1] = k == 0u ? sa : k == 1u ? 0.0f : ca;
+        p[2] = k == 0u ? 0.0f : sa;
+        break;
+    }
+    case 8: {                                     /* BLOOM: six petals (|sin 3t|), the birds running round them, the
+                                                   * petals cupping up and down as it breathes */
+        float t = th + flow * 0.2f, s3 = fl_sin(3.0f * t), r = 0.85f * (s3 < 0.0f ? -s3 : s3);
+        p[0] = r * fl_cos(t);
+        p[1] = r * fl_sin(t);
+        p[2] = 0.6f * fl_sin(flow * 0.7f) * (r * r - 0.25f);
+        break;
+    }
+    case 9: {                                     /* VORTEX: a funnel, narrow at one end, three turns down it, spinning
+                                                   * faster toward the narrow end */
+        float r = 0.12f + 0.6f * u, a = 18.849556f * u + flow * (2.0f - 1.4f * u);
+        p[0] = 1.5f * (u - 0.5f);
+        p[1] = r * fl_cos(a);
+        p[2] = r * fl_sin(a);
+        break;
+    }
+    default: {                                    /* GALAXY: two arms (odd and even birds) out from the middle of a disc,
+                                                   * turning, their winding breathing in and out */
+        float v = (fi - (float)(i & 1u)) / (float)(FL_N - 2), r = 0.1f + 0.75f * v;
+        float a = (3.5f + 1.5f * fl_sin(flow * 0.3f)) * v + (i & 1u ? 3.1415927f : 0.0f) + flow * 0.6f;
+        p[0] = r * fl_cos(a);
+        p[1] = r * fl_sin(a);
+        p[2] = 0.1f * fl_sin(2.0f * a) * (1.0f - v);
         break;
     }
     }

@@ -191,12 +191,12 @@ static void test_form(void)
         s += a[i].depth != 0;
     CHECK(s == 0, "FORM 0: %u birds have depth", s);
 
-    for (s = 0; s <= 6u; s++) {               /* the formations: 1/8 (SPHERE) then each next one, 1/7 of the rest on */
+    for (s = 0; s <= GR_FORMS; s++) {         /* the formations: 1/8 (SPHERE) then each next one along the rest */
         p.position = 0.5f;
         p.width = 0.3f;
         p.swirl = 0.7f;
-        p.form = s == 0u ? 0.125f : 0.125f + 0.875f * (float)(s - 1u) / 5.0f;
-        if (s == 6u)
+        p.form = s == 0u ? 0.125f : 0.125f + 0.875f * (float)s / (float)(GR_FORMS - 1u);
+        if (s == GR_FORMS)
             p.form = 0.9f;                    /* (a morph between two) */
         gr_init(ring, RING_LOG2, 47 + s);
         t = 0;
