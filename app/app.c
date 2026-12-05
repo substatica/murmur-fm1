@@ -9,12 +9,11 @@
  *
  * Controls
  *   K1..K4      the page's four parameters
- *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, MOTION, FX, GLOBAL);
+ *   pages       a button each, in the panel's order: HOME GRAIN, FX (again: its next row), SEL FLOCK, ENV, LFO,
+ *               EDIT MOTION, GLO GLOBAL (GAIN: the input's, FDBK, MIX, QUAL); SELECT turns through them.
  *               MOTION's MODE MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between
  *               them) or a FWD / REV playhead (SPEED its sweep; flock.c)
- *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION (LFO again: its LFO row), GLOBAL (GAIN: the
- *               input's, FDBK, MIX, QUAL), FX (FX again: its next row)
- *   ALGO        the page's rows (FLOCK: SPECIES; MOTION: LFO; FX: REVERB, DELAY, DRIVE, CHORUS)
+ *   ALGO        the page's rows (FX: REVERB, DELAY, DRIVE, CHORUS; FLOCK: SPECIES)
  *   PRESET      the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
@@ -49,7 +48,7 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 #define NONE 0xFFu                           /* an empty knob on a page */
 #define NLDEST 32u                           /* the LFO's DESTs: 31 parameters and GRAIN LVL */
 #define LD_LEVEL 31u
-/* the parameters, in page order (MIDI CC 20.. follow it) */
+/* the parameters, in MIDI CC order (CC 20 on) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
        P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_GAIN, P_FDBK,
        P_MIX, P_QUAL, P_SPECIES, P_DRIVE, P_DRTYPE, P_DRTONE, P_DRMIX, P_CHRATE, P_CHDEPTH, P_CHMIX, P_LRATE, P_LDEPTH,
@@ -95,35 +94,39 @@ static const char *const SPECIES_NAME[GR_SPECIES] = {"STARLING", "DUNLIN", "GOOS
 #define GAIN_DB(v) (((float)(v) - 64.0f) * 0.375f)   /* GAIN: -24 .. +23.6 dB, 0 dB at 64 */
 static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
 /* the pages (sections), each rows of four: SELECT or EDIT the page, ALGO the row in it */
-#define NPAGES 6u
+#define NPAGES 7u
 #define MAXROWS 4u
-enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_FX, PG_GLOBAL };
-static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "FX", "GLOBAL"};
-static const uint8_t PAGE_ROWS[NPAGES] = {1, 1, 2, 2, 4, 1};
-static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {0}, {0, "SPECIES"}, {0, "LFO"},
-                                                      {"REVERB", "DELAY", "DRIVE", "CHORUS"}, {0}};
+/* (in the panel buttons' order: HOME GRAIN, FX, SEL FLOCK, ENV, LFO, EDIT MOTION, GLO GLOBAL) */
+enum { PG_GRAIN, PG_FX, PG_FLOCK, PG_ENV, PG_LFO, PG_MOTION, PG_GLOBAL };
+static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "FX", "FLOCK", "ENV", "LFO", "MOTION", "GLOBAL"};
+static const uint8_t PAGE_ROWS[NPAGES] = {1, 4, 2, 1, 1, 1, 1};
+static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {"REVERB", "DELAY", "DRIVE", "CHORUS"}, {0, "SPECIES"},
+                                                      {0}, {0}, {0}, {0}};
 static const uint8_t PAGE[NPAGES][MAXROWS][4] = {{{P_POS, P_SIZE, P_DENS, P_PITCH}},
-                                                 {{P_FIN, P_FOUT, P_CURVE, P_GRAINS}},
-                                                 {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
-                                                  {P_SPECIES, NONE, NONE, NONE}},
-                                                 {{P_MODE, P_SPEED, P_FORM, P_MORPH},
-                                                  {P_LRATE, P_LDEPTH, P_LSHAPE, P_LDEST}},
                                                  {{P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                                   {P_DTIME, P_DFDBK, P_DTONE, P_DMIX},
                                                   {P_DRIVE, P_DRTYPE, P_DRTONE, P_DRMIX},
                                                   {P_CHRATE, P_CHDEPTH, P_CHMIX, NONE}},
+                                                 {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
+                                                  {P_SPECIES, NONE, NONE, NONE}},
+                                                 {{P_FIN, P_FOUT, P_CURVE, P_GRAINS}},
+                                                 {{P_LRATE, P_LDEPTH, P_LSHAPE, P_LDEST}},
+                                                 {{P_MODE, P_SPEED, P_FORM, P_MORPH}},
                                                  {{P_GAIN, P_FDBK, P_MIX, P_QUAL}}};
-static const uint8_t PAGE_FROM_9[7] = {PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_GLOBAL, PG_FX, PG_FX};   /* (MRM9's
-                                                                                * seven pages; DELAY: FX's 2nd row) */
+/* an older save's page: MRM9's seven (DELAY then a page, now FX's 2nd row) to the six of MRMA .. MRMC (GRAIN, ENV,
+ * FLOCK, MOTION, FX, GLOBAL), and those to these */
+static const uint8_t PAGE_FROM_9[7] = {0, 1, 2, 3, 5, 4, 4};
+static const uint8_t PAGE_FROM_C[6] = {PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_FX, PG_GLOBAL};
 static uint8_t page_row;                     /* the row shown of the page (not kept: power-on, the first) */
 #define PAGE_P(i) (PAGE[set.page][page_row][i])
 
-#define SET_MAGIC 0x4D524D43u                /* "MRMC"; "MRMB" (no DRIVE, CHORUS, LFO), "MRMA" (no SPECIES), "MRM9"
+#define SET_MAGIC 0x4D524D44u                /* "MRMD"; "MRMC" (the pages in their old order), "MRMB" (no DRIVE, CHORUS, LFO), "MRMA" (no SPECIES), "MRM9"
                                               * (before GLOBAL and GAIN) and "MRM8"
                                               * (no presets) load (settings_old), what they lack as new (MRM7: no
                                               * options; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no
                                               * FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
                                               * loads the defaults */
+#define SET_MAGIC_C 0x4D524D43u
 #define SET_MAGIC_B 0x4D524D42u
 #define SET_MAGIC_A 0x4D524D41u
 #define SET_MAGIC_9 0x4D524D39u
@@ -534,6 +537,8 @@ static int settings_old(const uint8_t *raw, int got)
         np = NP_A, nf = got == 44 ? 11u : 12u;   /* (then COLOR) */
     else if (mg == SET_MAGIC_B && got == 48)
         np = NP_B, nf = 12u;
+    else if (mg == SET_MAGIC_C && got == (int)sizeof set)
+        np = NP, nf = SET_TAIL;
     else
         return 0;
     params_old(set.v, raw + 4u, np);
@@ -541,6 +546,7 @@ static int settings_old(const uint8_t *raw, int got)
         d[k] = raw[4u + np + k];
     if (np == NP_9)
         set.page = set.page < 7u ? PAGE_FROM_9[set.page] : 0u;
+    set.page = set.page < 6u ? PAGE_FROM_C[set.page] : 0u;   /* (the pages' old order) */
     if (mg == SET_MAGIC_8)
         set.preset = NO_PRESET;              /* (before presets: none loaded) */
     return 1;
@@ -1540,16 +1546,11 @@ static void input(void)
         if (opt.on && k != B_HOME && k != B_REC && k != B_PLAY && k != B_SAVE && k != B_OCTDN && k != B_OCTUP)
             opt_open(0);                     /* a page's button (or EDIT) leaves the options, and goes there */
         switch (k) {
-        case B_EDIT: page_step(1); break;    /* scrolling (and SELECT, below) */
-        case B_ENV: page_go(PG_ENV); break;  /* shortcuts */
+        case B_EDIT: page_go(PG_MOTION); break;   /* a page each (SELECT scrolls them, below) */
+        case B_ENV: page_go(PG_ENV); break;
         case B_SEL: page_go(PG_FLOCK); break;
         case B_GLO: page_go(PG_GLOBAL); break;
-        case B_LFO:
-            if (set.page == PG_MOTION)
-                row_go((page_row + 1u) % PAGE_ROWS[PG_MOTION]);   /* (LFO again: its LFO row, and back) */
-            else
-                page_go(PG_MOTION);
-            break;
+        case B_LFO: page_go(PG_LFO); break;
         case B_FX:
             if (set.page == PG_FX)
                 row_go((page_row + 1u) % PAGE_ROWS[PG_FX]);   /* (FX again: its next row, round) */
@@ -1631,7 +1632,7 @@ static void input(void)
     ui.btn = btn;
     plat_glow(1);
     {
-        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_LFO, B_FX, B_GLO};   /* the page's
+        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_FX, B_SEL, B_ENV, B_LFO, B_EDIT, B_GLO};   /* the page's
                                                                                                * shortcut, lit */
         uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
         plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (opt.on ? 1u << B_HOME : 0u) |
