@@ -27,10 +27,12 @@ on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
 ## Playing it
 
 HOME switches the USB port to host mode for an interface (it always starts in device mode, so updates keep
-working); hold HOME for OPTIONS: INPUT, BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it) and MIDI CH. K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, OUT, FX, DELAY),
+working); hold HOME for OPTIONS: INPUT, BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, OUT, FX, DELAY),
 and ENV, SEL (FLOCK), GLO (OUT) and FX (FX, then DELAY) jump to theirs. ENV is each grain's
-envelope: FADE IN, FADE OUT and CURVE. ALGO is POSITION and PRESET is
-SWIRL on any page. REC freezes the buffer, PLAY fires a grain, and held keys stream grains at their pitch (a chord plays each note; SCALE in OPTIONS keeps them in key). Full list:
+envelope: FADE IN, FADE OUT and CURVE. ALGO is POSITION on any page, and PRESET steps
+through the presets: ten factory ones (VAST is the longest grains with reverb and delay at full) and your own. SAVE
+opens the user presets: type a name on the keys, REC saves, PLAY loads, OCT- deletes. Your settings are kept by
+themselves. REC freezes the buffer, PLAY fires a grain, and held keys stream grains at their pitch (a chord plays each note; SCALE in OPTIONS keeps them in key). Full list:
 [docs/DESIGN.md §5](docs/DESIGN.md#5-controls-and-screen).
 
 ## Building

@@ -17,8 +17,8 @@
 void app_splash(void);
 
 /* the store: the settings and the panel calibration (the platform's), and their flash offsets */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u}
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_PRESETS, OBJ_NOBJ };   /* (OBJ_PRESETS: the user presets) */
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
 
 /* the contract: the platform calls these */
 void app_init(void);

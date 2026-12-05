@@ -62,8 +62,10 @@ Behaviour kept from upstream:
 | Delay line (32,768 int16) | 64 KiB | RAM |
 | fm1-base's USB input block, misc. | ~2 KiB | pool |
 | Engine state (24 grains, 24 birds, feedback line) | ~2 KiB | RAM |
+| User presets as shown: 16 names and which slots are used (the values stay in flash; a load or save reads the 612-byte bank onto the stack) | 162 B | pool |
+| A preset's glide (from, to, timing) | ~150 B | RAM |
 
-As built: pool 335,624 of 344,064 bytes, RAM 93,900 of 98,304. Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,128 of 98,304. Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
@@ -173,16 +175,25 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD, SCATTER), **MOTION** (MODE, SPEED, FORM, MORPH), **OUT** (FDBK, MIX, QUAL), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
 | ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION, GLO → OUT, FX → FX (again: DELAY). The current page's shortcut is lit |
 | ALGO encoder | POSITION, on any page |
-| PRESET encoder | SWIRL, on any page |
+| PRESET encoder | the next (or previous) preset, round: what it steps through is OPTIONS' PRESETS |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
-| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **SCALE** CHROM/MAJOR/MINOR/PENTA/MIN PENTA/4TH+5TH/5TH+OCT (the keys a step each through it), **MIDI CH** ALL/1–16 (kept with SAVE) |
+| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **SCALE** CHROM/MAJOR/MINOR/PENTA/MIN PENTA/4TH+5TH/5TH+OCT (the keys a step each through it), **PRESETS** FACTORY/FACT+USER/USER/USER+FACT (what the PRESET knob steps through, in that order), **GLIDE** OFF/0.5–10 s (a preset's values glide there, eased; OFF: at once), **RESTORE** ON/OFF (power-on as it was left, or as MURMUR), **MIDI CH** ALL/1–16. Six rows show at a time, scrolled |
 | keys | held: grains stream at the key's pitch (C4 the sound's own), alongside the cloud; a chord plays each note (up to 6). OPTIONS' SCALE maps them |
 | OCT− / OCT+ | the keys' octave |
-| SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
+| SAVE | the **SAVE** screen (lit while it shows): SELECT a user slot (U01–U16); the name (10 characters) is typed on the keys, A–Z from F3 and a space on the top key, or K1 turns the letter under the cursor through A–Z, 0–9 and `-+.!#&'/`, K2 moves the cursor, OCT+ deletes the letter before it. REC saves the sound there (over one in use: REC again to confirm), PLAY loads it, OCT− deletes it (REC confirms; anything else cancels). SAVE or HOME back; a page's button goes to its page |
+| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE; program change 0–9 the factory presets, 10–25 the user slots |
 
-Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
+**Presets.** Ten factory presets (each the defaults and what it changes): MURMUR (the defaults), VAST (the longest
+grains at LOFI's 11.9 s, the window whole, reverb and delay at their most), SHIMMER, GLASS, DRIFT, TIDE, PULSE, SWARM,
+ORBIT, DEEP; and 16 user slots (`OBJ_PRESETS`). A load glides every parameter but MODE and QUAL (which switch at once)
+from where it is to the preset's over GLIDE, eased in and out; a knob turned meanwhile takes that parameter out of the
+glide. The header names the preset loaded, with `*` once anything has changed. **LAST**: the sound, the options and
+the preset loaded are saved by themselves 3 s after the last change (at most every 30 s: each save erases a flash
+sector), and power-on restores them unless RESTORE is off. The name entry takes ideas from norns' text entry (an
+encoder through the characters) and the Deluge's typing on its pads (docs/SOURCES.md 17, 18).
+
+Screen (240 × 240): a header (the preset's name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the window shaded, the birds as dots, glowing while their grains
 sound: lit white as a grain's envelope rises, fading back to grey over ~1 s, so quick grains swell rather than flicker), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
 SCALE (lit while notes are held), octave, grains sounding, FROZEN/LIVE).
