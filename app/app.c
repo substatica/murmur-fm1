@@ -745,12 +745,16 @@ static void glow_step(const gr_bird_t *b, uint32_t nb)
 /* the birds at (bx, by) on the canvas: FORM's curves joined faintly (TORUS, KNOT and LISSA round their loop, HELIX
  * along each strand: every other bird; not the SPHERE's or the CUBE's points), then far to near, near ones bigger,
  * grey (far: dimmer), white as they sing (glow). The view and the intro both draw them so */
-static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const int32_t *by)
+#define BIRDS_MAX 64u
+static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const int32_t *by, const float *gl,
+                       int lines)
 {
-    uint8_t order[GR_MAX_GRAINS];
+    uint8_t order[BIRDS_MAX];
     float st;
     uint32_t k = gr_form(&st), i, j;
-    if (st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
+    if (nb > BIRDS_MAX)
+        nb = BIRDS_MAX;
+    if (lines && st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
         uint32_t step = k == 2u ? 2u : 1u;
         for (i = 0; i < nb; i++) {
             j = i + step;
@@ -775,7 +779,7 @@ static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const
         int32_t r = 1 + (127 - b[q].depth) / 100;   /* radius 1 (far) .. 3 (near) */
         uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
         cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1,
-                glow[q] > 0.01f ? mix565(rest, C_WHITE, (uint32_t)(glow[q] * 255.0f)) : rest);
+                gl[q] > 0.01f ? mix565(rest, C_WHITE, (uint32_t)(gl[q] * 255.0f)) : rest);
     }
 }
 
@@ -812,7 +816,7 @@ static void draw_view(void)
             bx[i] = 239 - (int32_t)((uint32_t)b[i].pos * 239u / 65535u);
             by[i] = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
         }
-        birds_draw(b, nb, bx, by);
+        birds_draw(b, nb, bx, by, glow, 1);
     }
     if (frozen)
         cv_text(4, 2, &FONT_XS, "FROZEN", C_HI);
@@ -942,48 +946,155 @@ static void draw_footer(void)
 }
 
 /* ----------------------------------------------------------------- intro --- */
-/* The boot screen and the intro: the word MURMUR, and the synth's own flock over the whole screen, drawn as the view
- * draws it (across: the window, newest right; down: the stereo place). app_splash draws the flock's first ring while
- * the FM-1 boots (the engine has not started); app_frame then plays the live flock for INTRO_MS (any key or button
- * skips it), and the screen takes over. */
-#define INTRO_MS 3200u
+/* The boot screen and the intro: a murmuration, drawn as the view draws its birds, streaming in from the bottom right,
+ * once clockwise round the word MURMUR and back out the bottom right. Scripted, the same at every boot (a fixed seed,
+ * stepped at a fixed 1/120 s however fast the screen draws). Each bird follows a lead's path a little behind it (its
+ * own lag, up to IN_LAG), so the flock draws out into a flowing ribbon along the path rather than a ball, with its own
+ * slowly turning offset across it (the ribbon thickens and thins), separation from its neighbours and a little
+ * jitter. Their depth rolls through in slow waves, and a ripple of light runs round (white, back to grey as the
+ * view's singing birds do). app_splash draws its first frame while the FM-1 boots; app_frame plays it for INTRO_MS
+ * (any key or button skips). */
+#define INTRO_MS 4600u
+#define IN_N 64
+#define IN_DT (1.0f / 120.0f)
+#define IN_CX 120.0f                         /* the word's centre */
+#define IN_CY 120.0f
+#define IN_A0 0.7853982f                     /* the ellipse's bottom right (angles run clockwise on screen: y down) */
+#define IN_IN 0.7f                           /* seconds: the approach, */
+#define IN_LAP 2.4f                          /* the lap, */
+#define IN_LAG 0.75f                         /* the last bird's lag behind the lead */
 static struct {
-    uint32_t t0;
+    float x[IN_N], y[IN_N], vx[IN_N], vy[IN_N], gl[IN_N];
+    float lag[IN_N], rad[IN_N], ph[IN_N], spin[IN_N];
+    float t;                                 /* seconds simulated */
+    uint32_t rng, t0, steps;
     uint8_t on;
 } intro;
 
-static void intro_draw(const gr_bird_t *b, uint32_t nb)
+static float in_rand(void)                   /* -0.5 .. 0.5 */
 {
-    int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS], wd = text_w(&FONT_L, APP_NAME);
+    intro.rng = intro.rng * 1664525u + 1013904223u;
+    return (float)(intro.rng >> 8) * (1.0f / 16777216.0f) - 0.5f;
+}
+
+/* the lead: from off the corner onto the word's ellipse, once round it clockwise (under, up the left, over, down the
+ * right), and away out the corner; before 0 and after the end it carries on along the same lines */
+static void intro_lead(float t, float *ax, float *ay)
+{
+    float ex = IN_CX + 106.0f * fm_cosf(IN_A0), ey = IN_CY + 70.0f * fm_sinf(IN_A0);
+    if (t < IN_IN) {                         /* in, easing onto the ellipse */
+        float u = t / IN_IN;
+        u = u * (2.0f - u);
+        *ax = 290.0f + (ex - 290.0f) * u;
+        *ay = 290.0f + (ey - 290.0f) * u;
+    } else if (t < IN_IN + IN_LAP) {
+        float a = IN_A0 + (t - IN_IN) * (6.2831853f / IN_LAP);
+        *ax = IN_CX + 106.0f * fm_cosf(a);
+        *ay = IN_CY + 70.0f * fm_sinf(a);
+    } else {                                 /* out, speeding up */
+        float u = (t - IN_IN - IN_LAP) / 0.7f;
+        u = u * (1.0f + u);
+        *ax = ex + (290.0f - ex) * u;
+        *ay = ey + (290.0f - ey) * u;
+    }
+}
+
+/* where bird i is headed at time t: the lead, its lag behind, and its offset across the ribbon */
+static void intro_target(uint32_t i, float t, float *tx, float *ty)
+{
+    float a = intro.ph[i] + t * intro.spin[i], r = intro.rad[i] * (0.7f + 0.5f * fm_sinf(t * 1.7f + intro.lag[i] * 6.0f));
+    intro_lead(t - intro.lag[i], tx, ty);
+    *tx += r * fm_cosf(a);
+    *ty += r * 0.8f * fm_sinf(a);
+}
+
+static void intro_init(void)
+{
+    uint32_t i;
+    intro.rng = 0x4D75726Du;
+    intro.t = 0.0f;
+    intro.steps = 0;
+    for (i = 0; i < IN_N; i++) {
+        float u = ((float)i + 0.5f + in_rand()) / (float)IN_N, px, py;
+        intro.lag[i] = IN_LAG * u * u * 0.6f + IN_LAG * u * 0.4f;   /* (denser at the head) */
+        intro.rad[i] = 4.0f + 16.0f * (in_rand() + 0.5f);
+        intro.ph[i] = 6.2831853f * (in_rand() + 0.5f);
+        intro.spin[i] = 1.5f + 2.0f * in_rand();
+        intro_target(i, 0.0f, &intro.x[i], &intro.y[i]);
+        intro_target(i, -IN_DT, &px, &py);
+        intro.vx[i] = (intro.x[i] - px) / IN_DT;
+        intro.vy[i] = (intro.y[i] - py) / IN_DT;
+        intro.gl[i] = 0.0f;
+    }
+}
+
+static void intro_step(void)
+{
+    float dt = IN_DT;
+    uint32_t i, j;
+    intro.t += dt;
+    for (i = 0; i < IN_N; i++) {
+        float tx, ty, px, py, dvx, dvy;
+        intro_target(i, intro.t, &tx, &ty);
+        intro_target(i, intro.t - dt, &px, &py);
+        dvx = (tx - px) / dt + (tx - intro.x[i]) * 5.0f;   /* the path's own velocity, and back toward it */
+        dvy = (ty - py) / dt + (ty - intro.y[i]) * 5.0f;
+        for (j = 0; j < IN_N; j++) {         /* separation */
+            float qx, qy, d2;
+            if (j == i)
+                continue;
+            qx = intro.x[i] - intro.x[j];
+            qy = intro.y[i] - intro.y[j];
+            d2 = qx * qx + qy * qy;
+            if (d2 < 25.0f) {
+                dvx += qx * 6.0f;
+                dvy += qy * 6.0f;
+            }
+        }
+        dvx += in_rand() * 40.0f;
+        dvy += in_rand() * 40.0f;
+        intro.vx[i] += (dvx - intro.vx[i]) * 8.0f * dt;   /* steered, not sprung: no overshoot */
+        intro.vy[i] += (dvy - intro.vy[i]) * 8.0f * dt;
+        intro.x[i] += intro.vx[i] * dt;
+        intro.y[i] += intro.vy[i] * dt;
+    }
+}
+
+/* the whole screen, three bands of 80 rows: the word, and the birds as the view draws them */
+static void intro_draw(void)
+{
+    gr_bird_t b[IN_N];
+    int32_t bx[IN_N], by[IN_N], wd = text_w(&FONT_L, APP_NAME);
     uint32_t band, i;
+    for (i = 0; i < IN_N; i++) {
+        /* depth: slow waves rolling through the flock; light: a ripple running round the word, each bird lit as it
+         * passes, falling back to grey over ~1 s */
+        float x = intro.x[i], y = intro.y[i], d = fm_sinf(x * 0.035f + y * 0.02f - intro.t * 2.2f);
+        float rx = x - IN_CX, ry = y - IN_CY, r = fm_sqrtf(rx * rx + ry * ry) + 1e-3f;
+        float w = (rx * fm_cosf(-intro.t * 3.0f) + ry * fm_sinf(-intro.t * 3.0f)) / r;   /* cos(its angle - the
+                                                                                          * ripple's) */
+        float lit = intro.t > 1.0f && w > 0.92f ? (w - 0.92f) * 12.5f : 0.0f;
+        b[i].depth = (int8_t)(d * 127.0f);
+        intro.gl[i] = lit > intro.gl[i] ? lit : intro.gl[i] * 0.94f;
+    }
     for (band = 0; band < 3u; band++) {
         int32_t y0 = (int32_t)band * 80;
         cv_begin(240, 80, C_BLACK);
         if (band == 1u)
             cv_text((240 - wd) / 2, 120 - y0 - 16, &FONT_L, APP_NAME, APP_SPLASH_RGB);
-        for (i = 0; i < nb; i++) {
-            bx[i] = 120 - (int32_t)b[i].wx * 112 / 32767;
-            by[i] = 120 - (int32_t)b[i].pan * 104 / 32767 - y0;
+        for (i = 0; i < IN_N; i++) {
+            bx[i] = (int32_t)intro.x[i];
+            by[i] = (int32_t)intro.y[i] - y0;
         }
-        birds_draw(b, nb, bx, by);
+        birds_draw(b, IN_N, bx, by, intro.gl, 0);
         cv_blit(0, (uint32_t)y0);
     }
 }
 
-void app_splash(void)                        /* the boot screen: the flock's first ring (flock.c flock_init), at rest */
+void app_splash(void)                        /* the boot screen: the intro's first frame */
 {
-    gr_bird_t b[GR_MAX_GRAINS];
-    uint32_t i;
-    for (i = 0; i < GR_MAX_GRAINS; i++) {
-        float a = 6.2831853f * (float)i / (float)GR_MAX_GRAINS;
-        b[i].wx = (int16_t)(0.5f * fm_cosf(a) * 32767.0f);
-        b[i].pan = (int16_t)(0.5f * fm_sinf(a) * 32767.0f);
-        b[i].depth = 0;
-        b[i].level = 0;
-        b[i].singing = 0;
-        b[i].pos = 0;
-    }
-    intro_draw(b, GR_MAX_GRAINS);
+    intro_init();
+    intro_draw();
 }
 
 void app_ui_init(void)
@@ -999,10 +1110,12 @@ void app_frame(void)
     uint32_t now = plat_ms();
     if (intro.on) {                          /* the intro: until its time is up, or any key or button */
         if (now - intro.t0 < INTRO_MS && !plat_buttons() && !plat_keys()) {
-            gr_bird_t b[GR_MAX_GRAINS];
-            uint32_t nb = gr_flock(b, GR_MAX_GRAINS);
-            glow_step(b, nb);
-            intro_draw(b, nb);
+            uint32_t due = (now - intro.t0) * 120u / 1000u;   /* (fixed steps: the same flight however fast it draws) */
+            while (intro.steps < due && intro.steps < (INTRO_MS * 120u / 1000u)) {
+                intro_step();
+                intro.steps++;
+            }
+            intro_draw();
             midi();                          /* (MIDI drained meanwhile; the sound already plays) */
             return;
         }
