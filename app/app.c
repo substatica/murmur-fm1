@@ -15,7 +15,8 @@
  *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, OUT, FX (FX again: DELAY, and back)
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
- *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
+ *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
+ *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (drawn or not), MIDI CH
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
  *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
@@ -41,7 +42,7 @@ static const struct {
 } PD[NP] = {
     {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
-    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"SCATTER", 127, 0},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"SCATTER", 127, 20},
     {"MODE", 2, 0}, {"SPEED", 127, 64}, {"FORM", 127, 0}, {"MORPH", 127, 0},
     {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
@@ -60,7 +61,7 @@ static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                         {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D37u                /* "MRM7" (MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
+#define SET_MAGIC 0x4D524D38u                /* "MRM8" (MRM7: no options; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
                                               * another magic (or a bad value)
                                               * loads the defaults */
 typedef struct {
@@ -68,6 +69,8 @@ typedef struct {
     uint8_t v[NP];
     int8_t octave;                           /* the keys: -2 .. +2 */
     uint8_t page;
+    uint8_t birds;                           /* OPTIONS: the flock drawn (1) or not (0, the default) */
+    uint8_t midi_ch;                         /* OPTIONS: MIDI in on channel 1..16, or 0: all */
 } settings_t;
 static settings_t set;
 static uint8_t set_dirty;
@@ -126,13 +129,16 @@ static void settings_defaults(void)
         set.v[i] = PD[i].def;
     set.octave = 0;
     set.page = 0;
+    set.birds = 0;
+    set.midi_ch = 0;
 }
 
 static void settings_load(void)
 {
     uint32_t i;
     int ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
-             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES;
+             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES && set.birds <= 1u &&
+             set.midi_ch <= 16u;
     for (i = 0; ok && i < NP; i++)
         ok = set.v[i] <= PD[i].max;
     if (!ok)
@@ -180,6 +186,8 @@ static struct {
     uint8_t redraw, redraw_params;
     uint32_t pk_rate, drop_rate;             /* the USB input, each second: packets in, and the ring run dry / full */
     uint32_t pk_last, drop_last, rate_t;
+    uint32_t home_at;                        /* HOME went down (plat_ms | 1), 0 up; and the hold done with */
+    uint8_t home_held;
     gr_stats_t st;
 } ui;
 
@@ -341,14 +349,15 @@ static void value_text(uint32_t p, char *b)
         num1_text(20.0f / fm_powf(100.0f, (float)v / 127.0f), b, "s");
         break;
     case P_SCATTER: {                        /* how far a grain's start may be thrown, either side (flock.c
-                                              * flock_next): FWD / REV up to half the window (+-50 %), the free flock a
-                                              * quarter, a formation up to half its path */
+                                              * flock_next): up to half the window either side (+-50 %); a formation
+                                              * up to half its path. murmur's spray: on a little by default, so no
+                                              * grain repeats its bird's last */
         float s = (float)v / 127.0f;
         if (v == 0u)
             text_cat(b, "OFF");
         else {
             text_cat(b, "+-");
-            int_text((int32_t)(s * (set.v[P_MODE] || set.v[P_FORM] ? 50.0f : 25.0f) + 0.5f), b + 2, 0);
+            int_text((int32_t)(s * 50.0f + 0.5f), b + 2, 0);
             text_cat(b, "%");
         }
         break;
@@ -483,6 +492,8 @@ static void midi(void)
     int port;
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24 & 0x7Fu;
+        if (set.midi_ch && st < 0xF0u && (st & 0x0Fu) != set.midi_ch - 1u)   /* OPTIONS' MIDI CH */
+            continue;
         if ((st & 0xF0u) == 0x90u && d2)
             transpose_to((int32_t)d1, -1);
         else if ((st & 0xF0u) == 0xB0u) {
@@ -500,6 +511,78 @@ static void midi(void)
     }
 }
 
+/* ------------------------------------------------------------- options --- */
+/* HOME held: the options, over the view and the parameters. SELECT moves between them, any knob changes one, HOME
+ * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
+ * are kept with SAVE, as the parameters are */
+#define HOME_HOLD_MS 600u
+enum { OPT_INPUT, OPT_BIRDS, OPT_MIDI, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "MIDI CH"};
+static struct {
+    uint8_t on, row;
+} opt;
+
+static void opt_text(uint32_t o, char *b)
+{
+    b[0] = 0;
+    switch (o) {
+    case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
+    case OPT_BIRDS: text_cat(b, set.birds ? "ON" : "OFF"); break;
+    default:
+        if (set.midi_ch)
+            int_text((int32_t)set.midi_ch, b, 0);
+        else
+            text_cat(b, "ALL");
+        break;
+    }
+}
+
+static void opt_open(int on)
+{
+    opt.on = (uint8_t)(on != 0);
+    ui.redraw_params = 1;
+    if (on)
+        app_say("OPTIONS", OPT_NAME[opt.row]);
+}
+
+static void opt_step(int32_t e)              /* a knob on the options: the row's value */
+{
+    char t[16];
+    switch (opt.row) {
+    case OPT_INPUT:
+        if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
+            host_toggle();                   /* (it says what it does) */
+        return;
+    case OPT_BIRDS:
+        if (set.birds == (e > 0))
+            return;
+        set.birds = (uint8_t)(e > 0);
+        break;
+    default: {
+        int32_t c = clamp((int32_t)set.midi_ch + (e > 0 ? 1 : -1), 0, 16);
+        if (c == set.midi_ch)
+            return;
+        set.midi_ch = (uint8_t)c;
+        break;
+    }
+    }
+    set_dirty = 1;
+    opt_text(opt.row, t);
+    app_say(OPT_NAME[opt.row], t);
+}
+
+static void opt_row(int32_t e)               /* SELECT on the options: the row, not round */
+{
+    int32_t r = clamp((int32_t)opt.row + (e > 0 ? 1 : -1), 0, NOPT - 1);
+    char t[16];
+    if (r == opt.row)
+        return;
+    opt.row = (uint8_t)r;
+    opt_text(opt.row, t);
+    if (ann_on())
+        ann_say(OPT_NAME[opt.row], t, ANN_NOW);
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k, i;
@@ -513,6 +596,8 @@ static void input(void)
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
+        if (opt.on && k != B_HOME && k != B_REC && k != B_PLAY && k != B_SAVE && k != B_OCTDN && k != B_OCTUP)
+            opt_open(0);                     /* a page's button (or EDIT) leaves the options, and goes there */
         switch (k) {
         case B_EDIT: page_step(1); break;    /* scrolling (and SELECT, below) */
         case B_ENV: page_go(PG_ENV); break;  /* shortcuts */
@@ -522,7 +607,7 @@ static void input(void)
         case B_FX: page_go(set.page == PG_FX ? PG_DELAY : PG_FX); break;
         case B_REC: freeze_set(!frozen); break;
         case B_PLAY: trig_req++; break;
-        case B_HOME: host_toggle(); break;
+        case B_HOME: ui.home_at = plat_ms() | 1u; ui.home_held = 0; break;   /* (a tap or a hold: below) */
         case B_OCTDN:
         case B_OCTUP: {
             int32_t o = clamp(set.octave + (k == B_OCTUP ? 1 : -1), -2, 2);
@@ -546,15 +631,42 @@ static void input(void)
         default: break;
         }
     }
-    for (i = 0; i < 4u; i++)                 /* K1..K4: the page's four (an empty knob: its turns dropped) */
-        if ((e = plat_enc(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE && !param_off(PAGE[set.page][i]))
-            param_step(PAGE[set.page][i], e);
-    if ((e = plat_enc(EN_ALGO)) != 0)
-        param_step(P_POS, e);
-    if ((e = plat_enc(EN_PRESET)) != 0)
-        param_step(P_SWIRL, e);
-    if ((e = plat_enc(EN_SELECT)) != 0)
-        page_step(e);
+    if (ui.home_at) {                        /* HOME: held, the options; let go before that, the USB host mode (or, on
+                                              * the options, back) */
+        if (!(btn & (1u << B_HOME))) {
+            if (!ui.home_held) {
+                if (opt.on)
+                    opt_open(0);
+                else
+                    host_toggle();
+            }
+            ui.home_at = 0;
+        } else if (!ui.home_held && plat_ms() - ui.home_at >= HOME_HOLD_MS) {
+            ui.home_held = 1;
+            opt_open(1);
+        }
+    }
+    if (opt.on) {                            /* the options: any knob the row's value, SELECT the row */
+        for (i = 0; i < 4u; i++)
+            if ((e = plat_enc(EN_K1 + (int)i)) != 0)
+                opt_step(e);
+        if ((e = plat_enc(EN_ALGO)) != 0)
+            opt_step(e);
+        if ((e = plat_enc(EN_PRESET)) != 0)
+            opt_step(e);
+        if ((e = plat_enc(EN_SELECT)) != 0)
+            opt_row(e);
+    } else {
+        for (i = 0; i < 4u; i++)             /* K1..K4: the page's four (an empty knob: its turns dropped) */
+            if ((e = plat_enc(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE && !param_off(PAGE[set.page][i]))
+                param_step(PAGE[set.page][i], e);
+        if ((e = plat_enc(EN_ALGO)) != 0)
+            param_step(P_POS, e);
+        if ((e = plat_enc(EN_PRESET)) != 0)
+            param_step(P_SWIRL, e);
+        if ((e = plat_enc(EN_SELECT)) != 0)
+            page_step(e);
+    }
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);
@@ -562,7 +674,7 @@ static void input(void)
         static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_LFO, B_GLO, B_FX, B_FX};   /* the page's
                                                                                                * shortcut, lit */
         uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
-        plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF ? 1u << B_HOME : 0u) |
+        plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF || opt.on ? 1u << B_HOME : 0u) |
                       (set_dirty ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
                   last_key >= 0 ? 1u << last_key : 0u);
     }
@@ -642,7 +754,8 @@ static void draw_view(void)
     }
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
-    nb = gr_flock(b, GR_MAX_GRAINS);         /* (FWD / REV: the birds riding it show the playhead; no line drawn) */
+    nb = set.birds ? gr_flock(b, GR_MAX_GRAINS) : 0u;   /* (OPTIONS' BIRDS; FWD / REV: the birds riding it show the
+                                                          * playhead, no line drawn) */
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
         uint8_t order[GR_MAX_GRAINS];
@@ -756,6 +869,29 @@ static void draw_params(void)
         cv_rect(x, 62, (int32_t)set.v[p] * wbar / PD[p].max, 4, lit ? C_WHITE : C_HI);
     }
     cv_blit(0, 120);
+}
+
+/* the options, over the view and the parameters (rows 26 px apart: two in each band), a row lit */
+static void draw_options(void)
+{
+    uint32_t band, o;
+    char t[16];
+    for (band = 0; band < 2u; band++) {
+        cv_begin(240, 80, C_BLACK);
+        if (band == 0u)
+            cv_text(4, 0, &FONT_XS, "OPTIONS", C_WHITE);
+        else
+            cv_text(4, 66, &FONT_XS, "SELECT ROW  KNOB VALUE  HOME BACK", C_DIM);
+        for (o = band * 2u; o < NOPT && o < band * 2u + 2u; o++) {
+            int32_t y = band == 0u ? 16 + (int32_t)o * 28 : 4 + (int32_t)(o - 2u) * 28, lit = o == opt.row;
+            if (lit)
+                cv_rect(0, y - 2, 240, 24, C_LINE);
+            cv_text(12, y, &FONT_S, OPT_NAME[o], lit ? C_WHITE : C_GRAY);
+            opt_text(o, t);
+            cv_text(228 - text_w(&FONT_S, t), y, &FONT_S, t, lit ? C_WHITE : C_HI);
+        }
+        cv_blit(0, band == 0u ? VIEW_Y : 120u);
+    }
 }
 
 /* the footer: the input's level, the buffer, the keys' transposition and octave, grains sounding */
@@ -952,7 +1088,10 @@ void app_frame(void)
     }
     if (++frame % 2u == 0u) {                /* the murmuration and the footer: ~30 frames a second */
         gr_stats(&ui.st);
-        draw_view();
+        if (opt.on)
+            draw_options();                  /* (redrawn as often: INPUT follows the host's state) */
+        else
+            draw_view();
         draw_footer();
     }
     if (now - ui.rate_t >= 1000u) {          /* the USB input's counts, each second */
@@ -982,7 +1121,7 @@ void app_frame(void)
             ui.redraw_params = 1;
         }
     }
-    if (ui.redraw_params) {
+    if (ui.redraw_params && !opt.on) {
         ui.redraw_params = 0;
         draw_params();
     }

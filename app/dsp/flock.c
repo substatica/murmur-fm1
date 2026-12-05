@@ -494,8 +494,9 @@ static void flock_next(int32_t *pos, int32_t *pan, int32_t *gain, uint32_t slot)
             g.x += (t[0] - g.x) * F.strength;
             g.y += (t[1] - g.y) * F.strength;
             g.z += (t[2] - g.z) * F.strength;
-        } else {                                  /* the free murmuration: a nudge round the bird */
-            g.x += fl_rand() * sc;
+        } else {                                  /* the free murmuration: round the bird, up to half the window
+                                                   * either side, as FWD / REV */
+            g.x += fl_rand() * 2.0f * sc;
             g.y += fl_rand() * sc;
             g.x = g.x < -1.0f ? -1.0f : g.x > 1.0f ? 1.0f : g.x;
         }

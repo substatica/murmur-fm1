@@ -118,8 +118,11 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 - **SCATTER** (FLOCK K4): each grain's start drawn at random along the path, fresh for every grain, so no pattern
   repeats. FWD/REV: up to half the window either side of its bird along the travel, with a pan drawn toward a random
   one. A formation: a point along its own path near the bird's (up to half the path away: further along the coil,
-  the knot, the strand), turned and projected as the birds are. The free murmuration: a nudge round the bird. 0 is
-  as before. In FWD/REV the birds also wander round the playhead (random walks, SWIRL the range) instead of sitting
+  the knot, the strand), turned and projected as the birds are. The free murmuration: up to half the window either
+  side of the bird. This is murmur's spray (Granulator II's and the GR-1's Spray, Beads' per-grain randomness): every
+  grain is cut fresh from the live buffer when it starts, but without it each one starts exactly at its bird, and a
+  bird moves little in a grain's time, so a bird's grains repeat nearly the same slice. It defaults to ±8 %; 0 is
+  each grain exactly at its bird. In FWD/REV the birds also wander round the playhead (random walks, SWIRL the range) instead of sitting
   in a fixed line.
 - **MORPH**: the flock wanders between the formations and the free flock by itself. It picks any other state at
   random, glides straight there (eased in and out, not through the formations between, as FORM's knob does), holds
@@ -166,7 +169,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | PRESET encoder | SWIRL, on any page |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
-| HOME | USB host mode on/off (an audio interface plugged into the FM-1) |
+| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** OFF/ON (the flock drawn in the view; off by default: the waveform and window only), **MIDI CH** ALL/1–16 (kept with SAVE) |
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |

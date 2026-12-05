@@ -157,7 +157,7 @@ void gr_defaults(gr_params_t *p)
     p->morph = 0.0f;
     p->motion = 0;
     p->speed = 0.5f;
-    p->scatter = 0.0f;
+    p->scatter = 20.0f / 127.0f;              /* (app.c's default: a little spray) */
     p->size = 0.45f;
     p->pitch = 0.0f;
     p->density = 0.75f;
