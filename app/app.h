@@ -12,6 +12,8 @@
                                           * grain buffer) */
 #define APP_USB_ROUTE                    /* the USB audio (a computer's, or the audio interface's in host mode) is the
                                           * engine's input, not mixed after it */
+#define APP_SPLASH                       /* app_splash: the boot screen, the intro murmuration's first frame */
+void app_splash(void);
 
 /* the store: the settings and the panel calibration (the platform's), and their flash offsets */
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_NOBJ };

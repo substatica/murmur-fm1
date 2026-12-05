@@ -704,9 +704,134 @@ static void draw_footer(void)
     cv_blit(0, 204);
 }
 
+/* ----------------------------------------------------------------- intro --- */
+/* The boot screen and the intro: a murmuration swirling round the word MURMUR. app_splash draws its first frame while
+ * the FM-1 boots; app_frame then plays it for INTRO_MS (any key or button skips it) and the screen takes over. Its
+ * own small flock, not the sound's: boids (cohesion, alignment, separation) chasing an attractor that circles the
+ * word, a pull round its centre so they orbit, and a push off the word so they stream round it, not over it. */
+#define INTRO_MS 3200u
+#define IN_N 48
+#define IN_BG RGB(12, 14, 26)                /* dusk */
+#define IN_BIRD RGB(196, 206, 236)
+#define IN_TAIL RGB(70, 78, 108)
+#define IN_CX 120.0f                         /* the word's centre */
+#define IN_CY 120.0f
+static struct {
+    float x[IN_N], y[IN_N], vx[IN_N], vy[IN_N];
+    float ph;                                /* the attractor's angle round the word */
+    uint32_t rng, t0;
+    uint8_t on;
+} intro;
+
+static float in_rand(void)                   /* -0.5 .. 0.5 */
+{
+    intro.rng = intro.rng * 1664525u + 1013904223u;
+    return (float)(intro.rng >> 8) * (1.0f / 16777216.0f) - 0.5f;
+}
+
+static void intro_init(void)
+{
+    uint32_t i;
+    intro.rng = 0x4D75726Du;
+    intro.ph = 0.0f;
+    for (i = 0; i < IN_N; i++) {             /* a loose ring round the word, already circling */
+        float a = 6.2831853f * (float)i / (float)IN_N + 0.3f * in_rand();
+        float r = 1.0f + 0.25f * in_rand();
+        intro.x[i] = IN_CX + 96.0f * r * fm_cosf(a);
+        intro.y[i] = IN_CY + 62.0f * r * fm_sinf(a);
+        intro.vx[i] = -70.0f * fm_sinf(a);
+        intro.vy[i] = 45.0f * fm_cosf(a);
+    }
+}
+
+static void intro_step(float dt)
+{
+    float cx = 0.0f, cy = 0.0f, mx = 0.0f, my = 0.0f, ax, ay;
+    uint32_t i, j;
+    intro.ph += dt * 1.7f;                   /* the attractor: an ellipse round the word, a lap in ~3.7 s */
+    ax = IN_CX + 92.0f * fm_cosf(intro.ph);
+    ay = IN_CY + 64.0f * fm_sinf(intro.ph * 1.0f) + 14.0f * fm_sinf(intro.ph * 2.3f);
+    for (i = 0; i < IN_N; i++) {
+        cx += intro.x[i];
+        cy += intro.y[i];
+        mx += intro.vx[i];
+        my += intro.vy[i];
+    }
+    cx /= IN_N;
+    cy /= IN_N;
+    mx /= IN_N;
+    my /= IN_N;
+    for (i = 0; i < IN_N; i++) {
+        float x = intro.x[i], y = intro.y[i], fx, fy, dx = x - IN_CX, dy = y - IN_CY, sp;
+        fx = (cx - x) * 0.4f + (mx - intro.vx[i]) * 0.9f + (ax - x) * 2.2f;
+        fy = (cy - y) * 0.4f + (my - intro.vy[i]) * 0.9f + (ay - y) * 2.2f;
+        fx += -dy * 1.6f;                    /* orbit the word */
+        fy += dx * 1.6f * 0.65f;
+        if (x > 26.0f && x < 214.0f && y > 98.0f && y < 142.0f) {   /* off the letters */
+            fy += (y < IN_CY ? -1.0f : 1.0f) * 900.0f;
+        }
+        for (j = 0; j < IN_N; j++) {         /* separation */
+            float qx, qy, d2;
+            if (j == i)
+                continue;
+            qx = x - intro.x[j];
+            qy = y - intro.y[j];
+            d2 = qx * qx + qy * qy;
+            if (d2 < 100.0f) {
+                fx += qx * 12.0f;
+                fy += qy * 12.0f;
+            }
+        }
+        fx += in_rand() * 160.0f;
+        fy += in_rand() * 160.0f;
+        intro.vx[i] += fx * dt;
+        intro.vy[i] += fy * dt;
+        sp = fm_sqrtf(intro.vx[i] * intro.vx[i] + intro.vy[i] * intro.vy[i]);
+        if (sp > 150.0f) {
+            intro.vx[i] *= 150.0f / sp;
+            intro.vy[i] *= 150.0f / sp;
+        } else if (sp < 50.0f && sp > 0.01f) {
+            intro.vx[i] *= 50.0f / sp;
+            intro.vy[i] *= 50.0f / sp;
+        }
+        intro.x[i] += intro.vx[i] * dt;
+        intro.y[i] += intro.vy[i] * dt;
+    }
+}
+
+/* the whole screen, three bands of 80 rows: the birds (a dot and a short tail behind it) and the word */
+static void intro_draw(void)
+{
+    uint32_t band, i;
+    for (band = 0; band < 3u; band++) {
+        int32_t y0 = (int32_t)band * 80;
+        cv_begin(240, 80, IN_BG);
+        if (band == 1u) {
+            int32_t w = text_w(&FONT_L, APP_NAME);
+            cv_text((240 - w) / 2, 120 - y0 - 16, &FONT_L, APP_NAME, APP_SPLASH_RGB);
+        }
+        for (i = 0; i < IN_N; i++) {
+            int32_t x = (int32_t)intro.x[i], y = (int32_t)intro.y[i] - y0;
+            int32_t tx = (int32_t)(intro.x[i] - intro.vx[i] * 0.045f), ty = (int32_t)(intro.y[i] - intro.vy[i] * 0.045f) - y0;
+            if ((y < -8 || y > 88) && (ty < -8 || ty > 88))
+                continue;
+            cv_line(tx, ty, x, y, IN_TAIL);
+            cv_rect(x - 1, y - 1, 2, 2, IN_BIRD);
+        }
+        cv_blit(0, (uint32_t)y0);
+    }
+}
+
+void app_splash(void)                        /* the boot screen: the intro's first frame */
+{
+    intro_init();
+    intro_draw();
+}
+
 void app_ui_init(void)
 {
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    intro.on = 1;                            /* the intro plays first (app_frame) */
+    intro.t0 = plat_ms();
     ui.redraw = ui.redraw_params = 1;
 }
 
@@ -714,6 +839,22 @@ void app_frame(void)
 {
     static uint32_t frame, last_msg;
     uint32_t now = plat_ms();
+    if (intro.on) {                          /* the intro: until its time is up, or any key or button */
+        static uint32_t last;
+        if (now - intro.t0 < INTRO_MS && !plat_buttons() && !plat_keys()) {
+            float dt = last ? (float)(now - last) * 0.001f : 1.0f / 60.0f;
+            last = now;
+            intro_step(dt > 0.05f ? 0.05f : dt);
+            intro_draw();
+            midi();                          /* (MIDI drained meanwhile; the sound already plays) */
+            return;
+        }
+        intro.on = 0;
+        ui.keys = plat_keys();               /* (the key or button that skipped it does nothing else) */
+        ui.btn = plat_buttons();
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+        ui.redraw = ui.redraw_params = 1;
+    }
     input();
     midi();
     host_messages();
