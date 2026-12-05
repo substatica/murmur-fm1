@@ -16,6 +16,7 @@
  *               QUAL), FX (FX again: its DELAY row, and back)
  *   ALGO        the page's rows (FX: REVERB, DELAY)  PRESET       the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
+ *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
  *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (FREE: the flock may swoop out
  *               of the window and back; INSIDE: kept in it), SAVER (ON: after 30 s untouched, the birds alone
@@ -188,6 +189,7 @@ static void notes_fill(gr_params_t *p)
 #define NAME_LEN 10u
 #define PRE_USER 16u                         /* (set.preset: 0..NFACT-1 factory, PRE_USER + slot a user's) */
 #define NO_PRESET 0xFFu
+#define PRE_RANDOM 0xFEu                     /* (SEQ's: a random sound, unsaved) */
 typedef struct {
     const char *name;
     uint8_t n;
@@ -300,6 +302,10 @@ static void name_of(uint32_t id, char *b)    /* a preset's name, terminated (tra
     b[0] = 0;
     if (id < NFACT) {
         text_cat(b, FACT[id].name);
+        return;
+    }
+    if (id == PRE_RANDOM) {
+        text_cat(b, "RANDOM");
         return;
     }
     if (id < PRE_USER || id - PRE_USER >= NUSER)
@@ -437,7 +443,8 @@ static void settings_load(void)
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
          set.page < NPAGES && set.contain <= 1u && set.midi_ch <= 16u && set.saver_off <= 1u &&
          set.scale < NSCALES && set.scroll < 4u && set.glide <= 20u && set.restore <= 1u && set.edited <= 1u &&
-         (set.preset < NFACT || (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER) || set.preset == NO_PRESET);
+         (set.preset < NFACT || (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER) || set.preset == NO_PRESET ||
+          set.preset == PRE_RANDOM);
     for (i = 0; ok && i < NP; i++)
         ok = set.v[i] <= PD[i].max;
     if (!ok)
@@ -877,6 +884,44 @@ static void preset_load(uint32_t id)
     app_say(id < NFACT ? "PRESET" : "USER", nm);
 }
 
+/* SEQ: a random sound, every parameter anywhere in its range, glided to as a preset is; but GAIN (the source's) and
+ * QUAL (a change clears the buffer) kept, and so that it stays a sound: DENS away from noon (no new grains), PITCH an
+ * interval (to two octaves either way), MIX at least half wet, FDBK under 60 %, GRAINS 4 at least */
+static uint32_t rnd_s = 0x9E3779B9u;
+static uint32_t rnd(uint32_t n)              /* 0 .. n-1 (xorshift32) */
+{
+    rnd_s ^= rnd_s << 13;
+    rnd_s ^= rnd_s >> 17;
+    rnd_s ^= rnd_s << 5;
+    return rnd_s % n;
+}
+
+static void randomize(void)
+{
+    uint8_t v[NP];
+    uint32_t i;
+    rnd_s ^= plat_ms() * 2654435761u;        /* (when it is pressed: a different roll each time) */
+    if (!rnd_s)
+        rnd_s = 0x9E3779B9u;
+    for (i = 0; i < NP; i++)
+        v[i] = (uint8_t)rnd(PD[i].max + 1u);
+    v[P_GAIN] = set.v[P_GAIN];
+    v[P_QUAL] = set.v[P_QUAL];
+    v[P_DENS] = (uint8_t)(rnd(2) ? 84u + rnd(44) : rnd(32));
+    {
+        static const int8_t IV[] = {-24, -19, -12, -7, -5, 0, 0, 0, 5, 7, 12, 19, 24};
+        v[P_PITCH] = (uint8_t)(48 + IV[rnd(sizeof IV)]);
+    }
+    v[P_MIX] = (uint8_t)(64u + rnd(64));
+    v[P_FDBK] = (uint8_t)rnd(77);
+    v[P_GRAINS] = (uint8_t)(4u + rnd(GR_MAX_GRAINS - 3u));
+    morph_to(v);
+    set.preset = PRE_RANDOM;
+    set.edited = 0;
+    mark_dirty();
+    app_say("RANDOM", "");
+}
+
 /* the presets the PRESET knob steps through, in order (OPTIONS' PRESETS): ids into l, the count back */
 enum { SCROLL_FACT, SCROLL_FACT_USER, SCROLL_USER, SCROLL_USER_FACT };
 static const char *const SCROLL_NAME[4] = {"FACTORY", "FACT+USER", "USER", "USER+FACT"};
@@ -1105,7 +1150,7 @@ static void save_open(int on)                /* the list, or back from it */
     if (!on)
         return;
     opt.on = 0;
-    if (set.preset >= PRE_USER && set.preset != NO_PRESET)
+    if (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER)
         sv.slot = (uint8_t)(set.preset - PRE_USER);   /* (the user preset loaded: its slot) .. */
     else
         for (sv.slot = 0; sv.slot < NUSER - 1u && user_used(sv.slot); sv.slot++)
@@ -1341,6 +1386,7 @@ static void input(void)
             break;
         case B_REC: freeze_set(!frozen); break;
         case B_PLAY: trig_req++; break;
+        case B_SEQ: randomize(); break;     /* (all the settings: a random sound) */
         case B_HOME: ui.home_at = plat_ms() | 1u; ui.home_held = 0; break;   /* (a tap or a hold: below) */
         case B_OCTDN:
         case B_OCTUP: {

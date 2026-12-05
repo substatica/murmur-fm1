@@ -33,7 +33,7 @@ jump to theirs. GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL.
 envelope: FADE IN, FADE OUT and CURVE. PRESET steps
 through the presets: ten factory ones (VAST is the longest grains with reverb and delay at full) and your own. SAVE
 lists the user presets: PLAY loads one, OCT- deletes it, REC names it (on the keys) and saves there. Your settings are kept by
-themselves. REC freezes the buffer, PLAY fires a grain, and held keys stream grains at their pitch (a chord plays each note; SCALE in OPTIONS keeps them in key). Full list:
+themselves. REC freezes the buffer, PLAY fires a grain, SEQ rolls a random sound, and held keys stream grains at their pitch (a chord plays each note; SCALE in OPTIONS keeps them in key). Full list:
 [docs/DESIGN.md §5](docs/DESIGN.md#5-controls-and-screen).
 
 ## Building
