@@ -14,6 +14,8 @@
                                           * engine's input, not mixed after it */
 #define APP_USB_STATS                    /* plat_usb_audio_stats: the input's packets and dropouts, in the header */
 #define APP_SPLASH                       /* app_splash: the boot screen, the intro murmuration's first frame */
+#define FM1B_ERASE_SLICED 1              /* a store save's sector erase in ~1 ms windows, the sound on between them (not
+                                          * one 8-17 ms window with the sound silenced: the LAST autosave crackled) */
 void app_splash(void);
 
 /* the store: the settings and the panel calibration (the platform's), and their flash offsets */
