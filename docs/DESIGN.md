@@ -175,7 +175,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | PRESET encoder | SWIRL, on any page |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
-| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **MIDI CH** ALL/1–16 (kept with SAVE) |
+| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **MIDI CH** ALL/1–16 (kept with SAVE) |
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |

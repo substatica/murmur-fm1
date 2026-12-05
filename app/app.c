@@ -17,7 +17,8 @@
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
  *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (FREE: the flock may swoop out
- *               of the window and back; INSIDE: kept in it), MIDI CH
+ *               of the window and back; INSIDE: kept in it), SAVER (ON: after 30 s untouched, the birds alone
+ *               fill the screen; the next touch only wakes it), MIDI CH
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
  *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
@@ -72,7 +73,10 @@ typedef struct {
     uint8_t page;
     uint8_t contain;                         /* OPTIONS' BIRDS: 0 FREE (the default), 1 INSIDE */
     uint8_t midi_ch;                         /* OPTIONS: MIDI in on channel 1..16, or 0: all */
+    uint8_t saver_off;                       /* OPTIONS' SAVER: 0 ON (the default), 1 OFF. (It fills what was the
+                                              * struct's padding, saved as 0: older settings load, the saver on) */
 } settings_t;
+_Static_assert(sizeof(settings_t) == 36u, "settings_t: kept the size saved settings have");
 static settings_t set;
 static uint8_t set_dirty;
 
@@ -133,6 +137,7 @@ static void settings_defaults(void)
     set.page = 0;
     set.contain = 0;
     set.midi_ch = 0;
+    set.saver_off = 0;
 }
 
 static void settings_load(void)
@@ -140,7 +145,7 @@ static void settings_load(void)
     uint32_t i;
     int ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
              set.octave >= -2 && set.octave <= 2 && set.page < NPAGES && set.contain <= 1u &&
-             set.midi_ch <= 16u;
+             set.midi_ch <= 16u && set.saver_off <= 1u;
     for (i = 0; ok && i < NP; i++)
         ok = set.v[i] <= PD[i].max;
     if (!ok)
@@ -189,6 +194,8 @@ static struct {
     uint32_t pk_rate, drop_rate;             /* the USB input, each second: packets in, and the ring run dry / full */
     uint32_t pk_last, drop_last, rate_t;
     uint32_t home_at;                        /* HOME went down (plat_ms | 1), 0 up; and the hold done with */
+    uint32_t touched;                        /* the last key, button or knob (plat_ms): the screen saver's clock */
+    uint8_t saver;                           /* the screen saver showing */
     uint8_t home_held;
     gr_stats_t st;
 } ui;
@@ -520,8 +527,8 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept with SAVE, as the parameters are */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_MIDI, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "MIDI CH"};
+enum { OPT_INPUT, OPT_BIRDS, OPT_SAVER, OPT_MIDI, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "SAVER", "MIDI CH"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -532,6 +539,7 @@ static void opt_text(uint32_t o, char *b)
     switch (o) {
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
     case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
+    case OPT_SAVER: text_cat(b, set.saver_off ? "OFF" : "ON"); break;
     default:
         if (set.midi_ch)
             int_text((int32_t)set.midi_ch, b, 0);
@@ -557,6 +565,11 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
             host_toggle();                   /* (it says what it does) */
         return;
+    case OPT_SAVER:
+        if (set.saver_off == (e < 0))
+            return;
+        set.saver_off = (uint8_t)(e < 0);
+        break;
     case OPT_BIRDS:
         if (set.contain == (e > 0))
             return;
@@ -588,10 +601,70 @@ static void opt_row(int32_t e)               /* SELECT on the options: the row, 
         ann_say(OPT_NAME[opt.row], t, ANN_NOW);
 }
 
+/* a knob's turns; any turn is a touch (the screen saver's clock) */
+static int32_t enc_read(int id)
+{
+    int32_t e = plat_enc(id);
+    if (e)
+        ui.touched = plat_ms();
+    return e;
+}
+
+/* ---------------------------------------------------------- screen saver --- */
+/* After SAVER_MS with no key, button or knob touched (MIDI does not count: a sequencer may play it for hours), the
+ * whole screen shows the flock alone, as the view draws it: across, its place in the window (newest right); down,
+ * its stereo place. The next touch only wakes the screen (that press or turn does nothing else). OPTIONS' SAVER */
+#define SAVER_MS 30000u
+static float glow[GR_MAX_GRAINS];
+static void glow_step(const gr_bird_t *b, uint32_t nb);
+static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const int32_t *by, const float *gl);
+
+static void saver_wake(void)
+{
+    ui.saver = 0;
+    ui.touched = plat_ms();
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.redraw = ui.redraw_params = 1;
+}
+
+/* while it shows: a new press or a turn anywhere wakes it, and is swallowed */
+static void saver_input(void)
+{
+    static const int ENC[] = {EN_K1, EN_K2, EN_K3, EN_K4, EN_ALGO, EN_PRESET, EN_SELECT};
+    uint32_t keys = plat_keys(), btn = plat_buttons(), i;
+    int woke = (keys & ~ui.keys) || (btn & ~ui.btn);
+    for (i = 0; i < sizeof ENC / sizeof ENC[0]; i++)
+        woke |= plat_enc(ENC[i]) != 0;
+    ui.keys = keys;                          /* (what is held now does nothing when it is let go, or after) */
+    ui.btn = btn;
+    if (woke)
+        saver_wake();
+}
+
+static void saver_draw(void)
+{
+    gr_bird_t b[GR_MAX_GRAINS];
+    int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
+    uint32_t nb = gr_flock(b, GR_MAX_GRAINS), band, i;
+    glow_step(b, nb);
+    for (band = 0; band < 3u; band++) {
+        int32_t y0 = (int32_t)band * 80;
+        cv_begin(240, 80, C_BLACK);
+        for (i = 0; i < nb; i++) {
+            bx[i] = 120 - (int32_t)b[i].wx * 112 / 32767;
+            by[i] = 120 - (int32_t)b[i].pan * 112 / 32767 - y0;
+        }
+        birds_draw(b, nb, bx, by, glow);
+        cv_blit(0, (uint32_t)y0);
+    }
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k, i;
     int32_t e;
+    if ((keys & ~ui.keys) || (btn & ~ui.btn))
+        ui.touched = plat_ms();
     for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
         uint32_t bit = 1u << k;
         if ((keys & bit) && !(ui.keys & bit))
@@ -653,23 +726,23 @@ static void input(void)
     }
     if (opt.on) {                            /* the options: any knob the row's value, SELECT the row */
         for (i = 0; i < 4u; i++)
-            if ((e = plat_enc(EN_K1 + (int)i)) != 0)
+            if ((e = enc_read(EN_K1 + (int)i)) != 0)
                 opt_step(e);
-        if ((e = plat_enc(EN_ALGO)) != 0)
+        if ((e = enc_read(EN_ALGO)) != 0)
             opt_step(e);
-        if ((e = plat_enc(EN_PRESET)) != 0)
+        if ((e = enc_read(EN_PRESET)) != 0)
             opt_step(e);
-        if ((e = plat_enc(EN_SELECT)) != 0)
+        if ((e = enc_read(EN_SELECT)) != 0)
             opt_row(e);
     } else {
         for (i = 0; i < 4u; i++)             /* K1..K4: the page's four (an empty knob: its turns dropped) */
-            if ((e = plat_enc(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE && !param_off(PAGE[set.page][i]))
+            if ((e = enc_read(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE && !param_off(PAGE[set.page][i]))
                 param_step(PAGE[set.page][i], e);
-        if ((e = plat_enc(EN_ALGO)) != 0)
+        if ((e = enc_read(EN_ALGO)) != 0)
             param_step(P_POS, e);
-        if ((e = plat_enc(EN_PRESET)) != 0)
+        if ((e = enc_read(EN_PRESET)) != 0)
             param_step(P_SWIRL, e);
-        if ((e = plat_enc(EN_SELECT)) != 0)
+        if ((e = enc_read(EN_SELECT)) != 0)
             page_step(e);
     }
     ui.keys = keys;
@@ -1100,6 +1173,8 @@ void app_ui_init(void)
 {
     intro.on = 1;                            /* the intro plays first (app_frame) */
     intro.t0 = plat_ms();
+    ui.touched = intro.t0;
+    ui.saver = 0;
     ui.redraw = ui.redraw_params = 1;
 }
 
@@ -1123,6 +1198,20 @@ void app_frame(void)
         ui.btn = plat_buttons();
         lcd_fill(0, 0, 240, 240, C_BLACK);
         ui.redraw = ui.redraw_params = 1;
+        ui.touched = now;
+    }
+    if (ui.saver) {                          /* the screen saver: the birds alone, till a touch */
+        saver_input();
+        midi();
+        host_messages();
+        if (ui.saver && ++frame % 2u == 0u)
+            saver_draw();
+        if (ui.saver)
+            return;
+    } else if (!set.saver_off && now - ui.touched >= SAVER_MS) {
+        ui.saver = 1;
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+        return;
     }
     input();
     midi();
