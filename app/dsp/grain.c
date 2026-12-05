@@ -59,7 +59,7 @@ static struct {
     uint32_t seed;
     float fb[CHUNK];                    /* the last chunk's wet mono (16-bit scale): the feedback's source */
     float fb_lp;                        /* its low end */
-    float mix_s, fb_s;                  /* smoothed */
+    float mix_s, fb_s, gain_s;          /* smoothed */
     float pitch_s;                      /* the pitch as it glides (semitones) */
     float center_s, width_s;            /* POSITION and WIDTH as they glide */
     int8_t nt[GR_NOTES];                /* the held notes being streamed (NOTE_NONE: a free place) .. */
@@ -234,6 +234,7 @@ void gr_defaults(gr_params_t *p)
     p->spread = 0.6f;
     p->feedback = 0.0f;
     p->mix = 0.6f;
+    p->gain = 1.0f;
     p->detune = 0.0f;
     p->reverb = 0.0f;
     p->decay = 0.5f;
@@ -284,7 +285,7 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
     for (i = 0; i < CHUNK; i++)
         G.fb[i] = 0.0f;
     G.fb_lp = 0.0f;
-    G.mix_s = -1.0f;                              /* (taken from the first chunk's params) */
+    G.mix_s = G.gain_s = -1.0f;                   /* (taken from the first chunk's params) */
     G.fb_s = 0.0f;
     G.in_peak = G.out_peak = 0;
     G.glide_set = 0;
@@ -300,7 +301,7 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
 
 static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n)
 {
-    int32_t wl[CHUNK], wr[CHUNK];
+    int32_t wl[CHUNK], wr[CHUNK], gin[2u * CHUNK];
     float mono[CHUNK], cl_l[CHUNK], cl_r[CHUNK];
     cl_par_t c;
     uint32_t i, down = 1u << G.quality;
@@ -311,6 +312,19 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     if (G.mix_s < 0.0f)
         G.mix_s = clamp01(p->mix);
     G.mix_s += (clamp01(p->mix) - G.mix_s) * 0.05f;
+    {                                       /* the input's gain (up to x16, +24 dB), slid; saturated at 24 bits */
+        float g = p->gain < 0.0f ? 0.0f : p->gain > 16.0f ? 16.0f : p->gain;
+        if (G.gain_s < 0.0f)
+            G.gain_s = g;
+        G.gain_s += (g - G.gain_s) * 0.05f;
+        if (in) {
+            for (i = 0; i < 2u * n; i++) {
+                float x = (float)in[i] * G.gain_s;
+                gin[i] = x > 8388607.0f ? 8388607 : x < -8388608.0f ? -8388608 : (int32_t)x;
+            }
+            in = gin;
+        }
+    }
     /* the glides (one-pole, per 32-frame chunk): PITCH ~150 ms (the grains sounding retune along it: CL_RETUNE),
      * POSITION and WIDTH ~60 ms; the first chunk takes them as they are */
     {

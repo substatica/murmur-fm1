@@ -89,6 +89,33 @@ static void test_dry(void)
     CHECK(bad == 0, "mix 0: %u samples differ from the input", bad);
 }
 
+/* GAIN: the input scaled before everything (the dry here: MIX 0), slid there, and saturated at 24 bits */
+static void test_gain(void)
+{
+    static int32_t in[512], out[512];
+    gr_params_t p;
+    uint32_t i, k, bad = 0, over = 0;
+    gr_defaults(&p);
+    p.mix = 0.0f;
+    p.gain = 0.5f;
+    gr_init(ring, RING_LOG2, 1);
+    for (i = 0; i < SR; i += 256u) {
+        sine(in, i, 256);
+        gr_process(&p, in, out, 256);
+        for (k = 0; k < 512u; k++)
+            bad += i > 0u && (out[k] - in[k] / 2 > 1 || out[k] - in[k] / 2 < -1);
+    }
+    CHECK(bad == 0, "gain 0.5: %u samples not half the input", bad);
+    p.gain = 16.0f;
+    for (i = 0; i < SR; i += 256u) {
+        sine(in, i, 256);
+        gr_process(&p, in, out, 256);
+        for (k = 0; k < 512u; k++)
+            over += out[k] > 8388607 || out[k] < -8388608;
+    }
+    CHECK(over == 0, "gain 16: %u samples past 24 bits", over);
+}
+
 static void test_wet_and_freeze(void)
 {
     gr_params_t p;
@@ -776,6 +803,7 @@ int main(void)
 {
     test_silence();
     test_dry();
+    test_gain();
     test_wet_and_freeze();
     test_no_grains_at_noon();
     test_deterministic();

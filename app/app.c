@@ -9,11 +9,12 @@
  *
  * Controls
  *   K1..K4      the page's four parameters
- *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, MOTION, OUT, FX, DELAY); MOTION's MODE
- *               MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between them) or a FWD / REV
- *               playhead (SPEED its sweep; flock.c)
- *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, OUT, FX (FX again: DELAY, and back)
- *   ALGO        POSITION (any page)               PRESET          the next preset (OPTIONS' PRESETS)
+ *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, MOTION, FX, GLOBAL);
+ *               MOTION's MODE MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between
+ *               them) or a FWD / REV playhead (SPEED its sweep; flock.c)
+ *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, GLOBAL (GAIN: the input's, FDBK, MIX,
+ *               QUAL), FX (FX again: its DELAY row, and back)
+ *   ALGO        the page's rows (FX: REVERB, DELAY)  PRESET       the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
  *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (FREE: the flock may swoop out
@@ -24,10 +25,11 @@
  *               was left, LAST; OFF: as MURMUR), MIDI CH
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
  *               cloud at PITCH; OPTIONS' SCALE maps the keys to a scale or to intervals
- *   OCT- OCT+   the keys' octave                  SAVE            the user presets: SELECT a slot, the keys
- *               (A..Z, the top key a space) or K1 the name, K2 the cursor, OCT+ backspace; REC saves, PLAY loads,
- *               OCT- deletes (REC confirms); SAVE or HOME back. The sound and options are kept by themselves
- *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE;
+ *   OCT- OCT+   the keys' octave                  SAVE            the user presets, listed: SELECT a slot, PLAY
+ *               loads it, OCT- deletes it (REC confirms), REC names it and saves there (the keys type A..Z, the top
+ *               key a space; K1 the letter, K2 the cursor, OCT+ erases; REC saves, SAVE cancels); SAVE or HOME back.
+ *               The sound and options are kept by themselves
+ *   MIDI        notes as the keys; CC 20..47 the parameters in page order; CC 64 (sustain) FREEZE;
  *               program change 0..9 the factory presets, 10..25 the user ones
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
@@ -43,8 +45,13 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
-       P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE,
-       P_DMIX, NP };
+       P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_GAIN, P_FDBK,
+       P_MIX, P_QUAL, NP };
+/* the order before GLOBAL (settings MRM8, MRM9; the user bank MRP1): each of those 27 parameters' place now */
+#define NP_9 27u
+static const uint8_t FROM_9[NP_9] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH,
+                                     P_SWIRL, P_SPREAD, P_SCATTER, P_MODE, P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX,
+                                     P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX};
 static const struct {
     const char *name;
     uint8_t max, def;
@@ -53,27 +60,38 @@ static const struct {
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
     {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"SCATTER", 127, 20},
     {"MODE", 2, 0}, {"SPEED", 127, 64}, {"FORM", 127, 0}, {"MORPH", 127, 0},
-    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
+    {"GAIN", 127, 64}, {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
 };
+#define GAIN_DB(v) (((float)(v) - 64.0f) * 0.375f)   /* GAIN: -24 .. +23.6 dB, 0 dB at 64 */
 static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
 #define NONE 0xFFu                           /* an empty knob on a page */
-#define NPAGES 7u
-enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_OUT, PG_FX, PG_DELAY };
-static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "OUT", "FX", "DELAY"};
-static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
-                                        {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
-                                        {P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
-                                        {P_MODE, P_SPEED, P_FORM, P_MORPH},
-                                        {P_FDBK, P_MIX, P_QUAL, NONE},
-                                        {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
-                                        {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
+/* the pages (sections), each rows of four: SELECT or EDIT the page, ALGO the row in it */
+#define NPAGES 6u
+#define MAXROWS 2u
+enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_FX, PG_GLOBAL };
+static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "FX", "GLOBAL"};
+static const uint8_t PAGE_ROWS[NPAGES] = {1, 1, 1, 1, 2, 1};
+static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {0}, {0}, {0}, {"REVERB", "DELAY"}, {0}};
+static const uint8_t PAGE[NPAGES][MAXROWS][4] = {{{P_POS, P_SIZE, P_DENS, P_PITCH}},
+                                                 {{P_FIN, P_FOUT, P_CURVE, P_GRAINS}},
+                                                 {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER}},
+                                                 {{P_MODE, P_SPEED, P_FORM, P_MORPH}},
+                                                 {{P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
+                                                  {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}},
+                                                 {{P_GAIN, P_FDBK, P_MIX, P_QUAL}}};
+static const uint8_t PAGE_FROM_9[7] = {PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_GLOBAL, PG_FX, PG_FX};   /* (MRM9's
+                                                                                * seven pages; DELAY: FX's 2nd row) */
+static uint8_t page_row;                     /* the row shown of the page (not kept: power-on, the first) */
+#define PAGE_P(i) (PAGE[set.page][page_row][i])
 
-#define SET_MAGIC 0x4D524D39u                /* "MRM9"; "MRM8" (no presets) loads, its new fields defaulted (MRM7: no
+#define SET_MAGIC 0x4D524D41u                /* "MRMA"; "MRM9" (before GLOBAL and GAIN) and "MRM8" (no presets) load,
+                                              * the parameters reordered, their new fields defaulted (MRM7: no
                                               * options; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no
                                               * FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
                                               * loads the defaults */
+#define SET_MAGIC_9 0x4D524D39u
 #define SET_MAGIC_8 0x4D524D38u
 typedef struct {
     uint32_t magic;
@@ -91,6 +109,12 @@ typedef struct {
     uint8_t preset;                          /* the preset loaded (PRE_*: factory 0.., user PRE_USER + slot; NO_PRESET) */
     uint8_t edited;                          /* .. and changed since */
 } settings_t;
+typedef struct {                             /* MRM9's (and MRM8's, the first 36 or 40 bytes of it) */
+    uint32_t magic;
+    uint8_t v[NP_9];
+    int8_t octave;
+    uint8_t page, contain, midi_ch, saver_off, scale, scroll, glide, restore, preset, edited;
+} settings9_t;
 #define SET_SIZE_OLD 36u                     /* (MRM8 saves: 36 bytes before SCALE, 40 after; both load) */
 #define SET_SIZE_8 40u
 static settings_t set;
@@ -195,11 +219,20 @@ typedef struct {
     uint8_t used;
     uint8_t v[NP];
 } upreset_t;
-#define UBANK_MAGIC 0x4D525031u              /* "MRP1" */
+#define UBANK_MAGIC 0x4D525032u              /* "MRP2"; "MRP1" (before GAIN: the parameters as FROM_9) loads */
+#define UBANK_MAGIC_1 0x4D525031u
 typedef struct {
     uint32_t magic;
     upreset_t p[NUSER];
 } ubank_t;
+typedef struct {
+    uint32_t magic;
+    struct {
+        char name[NAME_LEN];
+        uint8_t used;
+        uint8_t v[NP_9];
+    } p[NUSER];
+} ubank1_t;
 static struct {                              /* the user presets as shown (their values stay in the flash till one
                                               * is loaded or saved: the bank, 612 bytes, on the stack meanwhile) */
     uint16_t used;                           /* a bit a slot */
@@ -213,12 +246,23 @@ static int user_used(uint32_t s)
 
 static void bank_load(ubank_t *b)            /* the bank from the flash (none yet, or not ours: an empty one) */
 {
-    uint32_t i;
-    if (plat_store_load(OBJ_PRESETS, b, sizeof *b) != (int)sizeof *b || b->magic != UBANK_MAGIC) {
-        for (i = 0; i < sizeof *b; i++)
-            ((uint8_t *)b)[i] = 0;
-        b->magic = UBANK_MAGIC;
-    }
+    ubank1_t o;                              /* (MRP1's: on the stack too, for a moment) */
+    uint32_t i, s;
+    int got = plat_store_load(OBJ_PRESETS, b, sizeof *b);
+    if (got == (int)sizeof *b && b->magic == UBANK_MAGIC)
+        return;
+    for (i = 0; i < sizeof *b; i++)
+        ((uint8_t *)b)[i] = 0;
+    b->magic = UBANK_MAGIC;
+    if (plat_store_load(OBJ_PRESETS, &o, sizeof o) == (int)sizeof o && o.magic == UBANK_MAGIC_1)
+        for (s = 0; s < NUSER; s++) {        /* (MRP1: each preset's parameters to their places now) */
+            for (i = 0; i < NAME_LEN; i++)
+                b->p[s].name[i] = o.p[s].name[i];
+            b->p[s].used = o.p[s].used;
+            b->p[s].v[P_GAIN] = PD[P_GAIN].def;
+            for (i = 0; i < NP_9; i++)
+                b->p[s].v[FROM_9[i]] = o.p[s].v[i];
+        }
 }
 
 static void bank_shown(const ubank_t *b)     /* uidx from the bank */
@@ -303,6 +347,7 @@ static void params_apply(void)
     p.pitch = vf(P_PITCH) - 48.0f;
     p.feedback = v01(P_FDBK);
     p.mix = v01(P_MIX);
+    p.gain = fm_exp2f(GAIN_DB(set.v[P_GAIN]) * (1.0f / 6.0206f));
     p.quality = set.v[P_QUAL];
     p.detune = v01(P_DETUNE);
     p.reverb = v01(P_REVERB);
@@ -340,11 +385,12 @@ static void settings_defaults(void)
     set.edited = 0;
 }
 
-static void sound_defaults(void)             /* RESTORE off: power-on as MURMUR, the options kept */
+static void sound_defaults(void)             /* RESTORE off: power-on as MURMUR, the options (and GAIN) kept */
 {
     uint32_t i;
     for (i = 0; i < NP; i++)
-        set.v[i] = PD[i].def;
+        if (i != P_GAIN)
+            set.v[i] = PD[i].def;
     set.octave = 0;
     set.preset = 0;
     set.edited = 0;
@@ -354,15 +400,38 @@ static void settings_load(void)
 {
     uint32_t i;
     int got, ok;
-    settings_defaults();                     /* (what an older, shorter save leaves out) */
-    got = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
-    if (set.magic == SET_MAGIC_8 && (got == (int)SET_SIZE_OLD || got == (int)SET_SIZE_8)) {
-        set.magic = SET_MAGIC;               /* (an older save: the presets' fields as new) */
-        set.scroll = 1;
-        set.glide = 4;
-        set.restore = 1;
-        set.preset = NO_PRESET;
-        set.edited = 0;
+    union {
+        settings_t n;
+        settings9_t o;
+    } u;
+    for (i = 0; i < sizeof u; i++)
+        ((uint8_t *)&u)[i] = 0;
+    settings_defaults();
+    got = plat_store_load(OBJ_SETTINGS, &u, sizeof u);
+    if (got == (int)sizeof set && u.n.magic == SET_MAGIC) {
+        set = u.n;
+    } else if ((u.o.magic == SET_MAGIC_9 && got == (int)sizeof u.o) ||
+               (u.o.magic == SET_MAGIC_8 && (got == (int)SET_SIZE_OLD || got == (int)SET_SIZE_8))) {
+        if (u.o.magic == SET_MAGIC_8) {      /* (MRM8: the presets' fields as new) */
+            u.o.scroll = 1;
+            u.o.glide = 4;
+            u.o.restore = 1;
+            u.o.preset = NO_PRESET;
+            u.o.edited = 0;
+        }
+        for (i = 0; i < NP_9; i++)           /* (the parameters to their places now; GAIN as new) */
+            set.v[FROM_9[i]] = u.o.v[i];
+        set.octave = u.o.octave;
+        set.page = u.o.page < 7u ? PAGE_FROM_9[u.o.page] : 0u;
+        set.contain = u.o.contain;
+        set.midi_ch = u.o.midi_ch;
+        set.saver_off = u.o.saver_off;
+        set.scale = u.o.scale;
+        set.scroll = u.o.scroll;
+        set.glide = u.o.glide;
+        set.restore = u.o.restore;
+        set.preset = u.o.preset;
+        set.edited = u.o.edited;
         got = (int)sizeof set;
     }
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
@@ -502,6 +571,13 @@ static void value_text(uint32_t p, char *b)
     case P_GRAINS:
         int_text((int32_t)v, b, 0);
         break;
+    case P_GAIN: {                           /* dB, signed */
+        float db = GAIN_DB(v);
+        b[0] = db < -0.05f ? '-' : '+';
+        b[1] = 0;
+        num1_text(db < 0.0f ? -db : db, b + 1, "dB");
+        break;
+    }
     case P_DETUNE: {                         /* +-cents, as grain.c: d^2 x 100 */
         float d = (float)v / 127.0f;
         text_cat(b, "+-");
@@ -655,7 +731,7 @@ static void param_touched(uint32_t p)
 {
     mo.act &= ~(1u << p);
     mark_dirty();
-    if (!set.edited && set.preset != NO_PRESET) {
+    if (!set.edited && set.preset != NO_PRESET && p != P_GAIN) {   /* (GAIN: no preset's) */
         set.edited = 1;
         ui.redraw = 1;                       /* (the header's name gets its "*") */
     }
@@ -681,8 +757,18 @@ static void param_step(uint32_t p, int32_t e)
 static void page_go(uint32_t pg)
 {
     set.page = (uint8_t)(pg % NPAGES);
+    page_row = 0;
     ui.redraw_params = 1;
     app_say("PAGE", PAGE_NAME[set.page]);
+}
+
+static void row_go(uint32_t r)               /* a row of the page (ALGO; FX again) */
+{
+    if (r >= PAGE_ROWS[set.page] || r == page_row)
+        return;
+    page_row = (uint8_t)r;
+    ui.redraw_params = 1;
+    app_say(PAGE_NAME[set.page], ROW_NAME[set.page][r] ? ROW_NAME[set.page][r] : "");
 }
 
 static void page_step(int32_t d)             /* scrolling: d pages on, either way, round */
@@ -744,6 +830,8 @@ static void morph_to(const uint8_t *to)      /* to these values: at once (GLIDE 
         float now = vf(i);
         mo.from[i] = now;
         mo.to[i] = to[i];
+        if (i == P_GAIN)                     /* (the input's gain: the source's, no preset's) */
+            continue;
         if (i != P_MODE && i != P_QUAL && set.glide && now != (float)mo.to[i])
             act |= 1u << i;                  /* (MODE and QUAL can only switch: at once) */
         else
@@ -998,23 +1086,21 @@ static void opt_row(int32_t e)               /* SELECT on the options: the row, 
 }
 
 /* --------------------------------------------------------- SAVE screen --- */
-/* SAVE: the user presets. SELECT a slot; REC saves the sound there (asking first over one in use), PLAY loads it,
- * OCT- deletes it (REC to confirm; anything else cancels); SAVE or HOME back. The name: the keys type A..Z and a space
- * (the top key), as the Deluge types on its pads; K1 turns the letter under the cursor through all of CHARS, as
- * norns' text entry scrolls them; K2 moves the cursor; OCT+ deletes the letter before it (docs/SOURCES.md 17, 18) */
+/* SAVE: the user presets, listed. SELECT a slot; PLAY loads it; OCT- deletes it (REC confirms, anything else
+ * cancels); REC names it and saves the sound there: the name screen, where the keys type A..Z and a space (the top
+ * key), as the Deluge types on its pads; K1 turns the letter under the cursor through all of CHARS, as norns' text
+ * entry scrolls them; K2 moves the cursor; OCT+ deletes the letter before it; REC saves, SAVE goes back to the list
+ * (docs/SOURCES.md 17, 18). SAVE or HOME on the list: back */
 static const char CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+.!#&'/";
-enum { CONFIRM_NONE, CONFIRM_SAVE, CONFIRM_DELETE };
 static struct {
-    uint8_t on, slot, cur, confirm;
+    uint8_t on, naming, slot, cur, del_ask;
     char name[NAME_LEN];
 } sv;
 
-static void save_open(int on)
+static void save_open(int on)                /* the list, or back from it */
 {
-    uint32_t i, n;
-    char nm[NAME_LEN + 1];
     sv.on = (uint8_t)(on != 0);
-    sv.confirm = CONFIRM_NONE;
+    sv.naming = sv.del_ask = 0;
     ui.redraw_params = 1;
     if (!on)
         return;
@@ -1024,16 +1110,19 @@ static void save_open(int on)
     else
         for (sv.slot = 0; sv.slot < NUSER - 1u && user_used(sv.slot); sv.slot++)
             ;                                /* .. else the first free one */
-    name_of(set.preset, nm);
-    if (!nm[0]) {
-        nm[0] = 0;
+}
+
+static void name_open(void)                  /* REC on the list: the name, from the slot's (or the preset loaded) */
+{
+    uint32_t i, n;
+    char nm[NAME_LEN + 1];
+    name_of(user_used(sv.slot) ? PRE_USER + sv.slot : set.preset, nm);
+    if (!nm[0])
         text_cat(nm, "USER");
-    }
-    for (i = 0, n = 0; i < NAME_LEN; i++) {
+    for (i = 0, n = 0; i < NAME_LEN; i++)
         sv.name[i] = nm[n] ? nm[n++] : ' ';
-    }
     sv.cur = (uint8_t)(n < NAME_LEN ? n : NAME_LEN - 1u);
-    app_say("SAVE", "PRESET");
+    sv.naming = 1;
 }
 
 static void save_write(void)                 /* the sound now into the slot, named */
@@ -1081,21 +1170,41 @@ static void save_delete(void)
     app_say("DELETED", "");
 }
 
-static void save_button(uint32_t k)          /* a button pressed on the SAVE screen */
+static void save_button(uint32_t k)          /* a button pressed on the SAVE screens */
 {
-    uint8_t c = sv.confirm;
-    sv.confirm = CONFIRM_NONE;
-    switch (k) {
-    case B_REC:
-        if (c == CONFIRM_DELETE)
-            save_delete();
-        else if (c == CONFIRM_SAVE || !user_used(sv.slot))
+    if (sv.naming) {
+        switch (k) {
+        case B_REC:
             save_write();
-        else {
-            sv.confirm = CONFIRM_SAVE;       /* (over one in use: REC again) */
-            app_say("OVERWRITE?", "REC: YES");
+            sv.naming = 0;
+            break;
+        case B_OCTUP:                        /* backspace */
+            if (sv.cur > 0u) {
+                uint32_t i;
+                for (i = sv.cur - 1u; i + 1u < NAME_LEN; i++)
+                    sv.name[i] = sv.name[i + 1u];
+                sv.name[NAME_LEN - 1u] = ' ';
+                sv.cur--;
+            }
+            break;
+        case B_SAVE:
+        case B_HOME:
+            sv.naming = 0;                   /* (back to the list, nothing saved) */
+            break;
+        default: break;
         }
-        break;
+        return;
+    }
+    if (sv.del_ask) {
+        sv.del_ask = 0;
+        if (k == B_REC)
+            save_delete();
+        else
+            app_say("NOT DELETED", "");
+        return;
+    }
+    switch (k) {
+    case B_REC: name_open(); break;
     case B_PLAY:
         if (user_used(sv.slot))
             preset_load(PRE_USER + sv.slot);
@@ -1103,28 +1212,12 @@ static void save_button(uint32_t k)          /* a button pressed on the SAVE scr
             app_say("EMPTY", "SLOT");
         break;
     case B_OCTDN:
-        if (user_used(sv.slot)) {
-            sv.confirm = CONFIRM_DELETE;
-            app_say("DELETE?", "REC: YES");
-        }
-        break;
-    case B_OCTUP:                            /* backspace */
-        if (sv.cur > 0u) {
-            uint32_t i;
-            for (i = sv.cur - 1u; i + 1u < NAME_LEN; i++)
-                sv.name[i] = sv.name[i + 1u];
-            sv.name[NAME_LEN - 1u] = ' ';
-            sv.cur--;
-        }
+        if (user_used(sv.slot))
+            sv.del_ask = 1;
         break;
     case B_SAVE:
-    case B_HOME:
-        save_open(0);
-        break;
-    default:
-        if (c != CONFIRM_NONE)
-            app_say("CANCELLED", "");
-        break;
+    case B_HOME: save_open(0); break;
+    default: break;
     }
 }
 
@@ -1133,7 +1226,6 @@ static void save_type(uint32_t key)          /* a key: its letter at the cursor 
     sv.name[sv.cur] = key < 26u ? (char)('A' + key) : ' ';
     if (sv.cur + 1u < NAME_LEN)
         sv.cur++;
-    sv.confirm = CONFIRM_NONE;
 }
 
 static void save_letter(int32_t e)           /* K1: the letter under the cursor, through CHARS, round */
@@ -1209,7 +1301,7 @@ static void input(void)
     int32_t e;
     if ((keys & ~ui.keys) || (btn & ~ui.btn))
         ui.touched = plat_ms();
-    if (sv.on) {                             /* SAVE: the keys type (no notes), the buttons are the screen's */
+    if (sv.naming) {                         /* naming: the keys type (no notes); the buttons are the screen's */
         if (keys_held) {
             keys_held = 0;
             params_apply();
@@ -1239,9 +1331,14 @@ static void input(void)
         case B_EDIT: page_step(1); break;    /* scrolling (and SELECT, below) */
         case B_ENV: page_go(PG_ENV); break;  /* shortcuts */
         case B_SEL: page_go(PG_FLOCK); break;
-        case B_GLO: page_go(PG_OUT); break;
+        case B_GLO: page_go(PG_GLOBAL); break;
         case B_LFO: page_go(PG_MOTION); break;
-        case B_FX: page_go(set.page == PG_FX ? PG_DELAY : PG_FX); break;
+        case B_FX:
+            if (set.page == PG_FX)
+                row_go((page_row + 1u) % PAGE_ROWS[PG_FX]);   /* (FX again: DELAY, and back) */
+            else
+                page_go(PG_FX);
+            break;
         case B_REC: freeze_set(!frozen); break;
         case B_PLAY: trig_req++; break;
         case B_HOME: ui.home_at = plat_ms() | 1u; ui.home_held = 0; break;   /* (a tap or a hold: below) */
@@ -1277,14 +1374,14 @@ static void input(void)
             opt_open(1);
         }
     }
-    if (sv.on) {                             /* SAVE: SELECT the slot, K1 the letter, K2 the cursor */
-        if ((e = enc_read(EN_SELECT)) != 0) {
+    if (sv.on) {                             /* SAVE: SELECT the slot; naming, K1 the letter, K2 the cursor */
+        if ((e = enc_read(EN_SELECT)) != 0 && !sv.naming) {
             sv.slot = (uint8_t)clamp((int32_t)sv.slot + e, 0, (int32_t)NUSER - 1);
-            sv.confirm = CONFIRM_NONE;
+            sv.del_ask = 0;
         }
-        if ((e = enc_read(EN_K1)) != 0)
+        if ((e = enc_read(EN_K1)) != 0 && sv.naming)
             save_letter(e);
-        if ((e = enc_read(EN_K2)) != 0)
+        if ((e = enc_read(EN_K2)) != 0 && sv.naming)
             sv.cur = (uint8_t)clamp((int32_t)sv.cur + e, 0, (int32_t)NAME_LEN - 1);
         for (i = 2; i < 4u; i++)
             enc_read(EN_K1 + (int)i);        /* (the rest: dropped) */
@@ -1302,10 +1399,10 @@ static void input(void)
             opt_row(e);
     } else {
         for (i = 0; i < 4u; i++)             /* K1..K4: the page's four (an empty knob: its turns dropped) */
-            if ((e = enc_read(EN_K1 + (int)i)) != 0 && PAGE[set.page][i] != NONE && !param_off(PAGE[set.page][i]))
-                param_step(PAGE[set.page][i], e);
-        if ((e = enc_read(EN_ALGO)) != 0)
-            param_step(P_POS, e);
+            if ((e = enc_read(EN_K1 + (int)i)) != 0 && PAGE_P(i) != NONE && !param_off(PAGE_P(i)))
+                param_step(PAGE_P(i), e);
+        if ((e = enc_read(EN_ALGO)) != 0)    /* ALGO: the page's rows, down and up */
+            row_go((uint32_t)clamp((int32_t)page_row + (e > 0 ? 1 : -1), 0, (int32_t)PAGE_ROWS[set.page] - 1));
         if ((e = enc_read(EN_PRESET)) != 0)
             preset_step(e);
         if ((e = enc_read(EN_SELECT)) != 0)
@@ -1315,7 +1412,7 @@ static void input(void)
     ui.btn = btn;
     plat_glow(1);
     {
-        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_LFO, B_GLO, B_FX, B_FX};   /* the page's
+        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_LFO, B_FX, B_GLO};   /* the page's
                                                                                                * shortcut, lit */
         uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
         plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF || opt.on ? 1u << B_HOME : 0u) |
@@ -1501,6 +1598,10 @@ static void draw_params(void)
             x += text_w(&FONT_XS, PAGE_NAME[i]) + gap;
         }
     }
+    if (PAGE_ROWS[set.page] > 1u) {          /* rows: a mark each down the right edge, this one lit */
+        for (i = 0; i < PAGE_ROWS[set.page]; i++)
+            cv_rect(237, 20 + (int32_t)i * 9, 3, 6, i == page_row ? C_HI : C_DIM);
+    }
     if (set.page == PG_ENV) {                /* ENV: the envelope, 12 px tall across the band's foot */
         int32_t x, py = -1;
         for (x = 0; x < 232; x++) {
@@ -1511,7 +1612,7 @@ static void draw_params(void)
         }
     }
     for (i = 0; i < 4u; i++) {
-        uint32_t p = PAGE[set.page][i];
+        uint32_t p = PAGE_P(i);
         int32_t x = 4 + (int32_t)i * 59, wbar = 54;
         int lit;
         if (p == NONE)
@@ -1573,51 +1674,100 @@ static void draw_options(void)
     }
 }
 
-/* the SAVE screen: the name (a cell a letter, the cursor under one), then the user slots round the one chosen */
+/* a help item: the button (or control) as a tag, dark on orange, then what it does; the x after it */
+static int32_t help_item(int32_t x, int32_t y, const char *btn, const char *what)
+{
+    int32_t w = text_w(&FONT_XS, btn);
+    cv_rect(x, y - 1, w + 6, 13, C_HI);
+    cv_text(x + 3, y, &FONT_XS, btn, C_BLACK);
+    return cv_text(x + w + 10, y, &FONT_XS, what, C_WHITE) + 12;
+}
+
+/* SAVE: the user slots (five, round the one chosen) and the buttons' help; naming: the name (a cell a letter, the
+ * cursor under one) and its help */
 static void draw_save(void)
 {
     uint32_t i;
+    int32_t x;
     char t[24], nm[NAME_LEN + 1];
-    cv_begin(240, 80, C_BLACK);
-    cv_text(4, 0, &FONT_XS, "SAVE PRESET", C_WHITE);
-    cv_text(4, 22, &FONT_XS, "NAME", C_GRAY);
-    for (i = 0; i < NAME_LEN; i++) {
-        char c[2] = {sv.name[i], 0};
-        int32_t x = 48 + (int32_t)i * 18;
-        cv_text(x + (14 - text_w(&FONT_B, c)) / 2, 18, &FONT_B, c, C_WHITE);
-        cv_rect(x, 38, 14, i == sv.cur ? 3 : 1, i == sv.cur ? C_HI : C_LINE);
+    if (sv.naming) {
+        cv_begin(240, 80, C_BLACK);
+        t[0] = 0;
+        text_cat(t, "NAME PRESET U");
+        i = (uint32_t)text_w(&FONT_XS, t);
+        cv_text(4, 0, &FONT_XS, t, C_WHITE);
+        t[0] = (char)('0' + (sv.slot + 1u) / 10u);
+        t[1] = (char)('0' + (sv.slot + 1u) % 10u);
+        t[2] = 0;
+        cv_text(4 + (int32_t)i, 0, &FONT_XS, t, C_WHITE);
+        if (user_used(sv.slot)) {
+            name_of(PRE_USER + sv.slot, nm);
+            t[0] = 0;
+            text_cat(t, "REPLACES ");
+            text_cat(t, nm);
+            cv_text(236 - text_w(&FONT_XS, t), 0, &FONT_XS, t, C_HI);
+        }
+        for (i = 0; i < NAME_LEN; i++) {
+            char c[2] = {sv.name[i], 0};
+            int32_t cx = 31 + (int32_t)i * 18;
+            cv_text(cx + (14 - text_w(&FONT_B, c)) / 2, 22, &FONT_B, c, C_WHITE);
+            cv_rect(cx, 44, 14, i == sv.cur ? 3 : 1, i == sv.cur ? C_HI : C_LINE);
+        }
+        cv_blit(0, VIEW_Y);
+        cv_begin(240, 80, C_BLACK);
+        x = help_item(4, 4, "KEYS", "TYPE A-Z");
+        help_item(x, 4, "K1", "PICK CHARACTER");
+        x = help_item(4, 24, "K2", "MOVE CURSOR");
+        help_item(x, 24, "OCT+", "ERASE");
+        x = help_item(4, 50, "REC", "SAVE");
+        help_item(x, 50, "SAVE", "CANCEL");
+        cv_blit(0, 120u);
+        return;
     }
-    cv_text(4, 48, &FONT_XS, "KEYS TYPE  K1 LETTER  K2 MOVE", C_DIM);
-    cv_text(4, 62, &FONT_XS, "OCT+ BACKSPACE", C_DIM);
-    cv_blit(0, VIEW_Y);
-    cv_begin(240, 80, C_BLACK);
     {
-        int32_t first = (int32_t)sv.slot - 1, r;
-        first = first < 0 ? 0 : first > (int32_t)NUSER - 3 ? (int32_t)NUSER - 3 : first;
-        for (r = 0; r < 3; r++) {
-            uint32_t s = (uint32_t)(first + r), lit = s == sv.slot;
-            int32_t y = 2 + r * 20;
-            t[0] = 'U';
-            t[1] = (char)('0' + (s + 1u) / 10u);
-            t[2] = (char)('0' + (s + 1u) % 10u);
-            t[3] = 0;
-            if (lit)
-                cv_rect(0, y - 2, 240, 20, C_LINE);
-            cv_text(12, y, &FONT_S, t, lit ? C_WHITE : C_GRAY);
-            if (user_used(s)) {
-                name_of(PRE_USER + s, nm);
-                cv_text(52, y, &FONT_S, nm[0] ? nm : "(NO NAME)", lit ? C_WHITE : C_HI);
-            } else {
-                cv_text(52, y, &FONT_S, "--", C_DIM);
+        int32_t first = (int32_t)sv.slot - 2, r;
+        first = first < 0 ? 0 : first > (int32_t)NUSER - 5 ? (int32_t)NUSER - 5 : first;
+        for (i = 0; i < 2u; i++) {
+            cv_begin(240, 80, C_BLACK);
+            if (i == 0u)
+                cv_text(4, 0, &FONT_XS, "USER PRESETS", C_WHITE);
+            for (r = 0; r < 5; r++) {
+                static const int32_t Y[5] = {16, 38, 60, 84, 106};
+                uint32_t s = (uint32_t)(first + r), lit = s == sv.slot;
+                int32_t y = Y[r] - (int32_t)i * 82;
+                if ((Y[r] < 80) != (i == 0u))
+                    continue;
+                t[0] = 'U';
+                t[1] = (char)('0' + (s + 1u) / 10u);
+                t[2] = (char)('0' + (s + 1u) % 10u);
+                t[3] = 0;
+                if (lit)
+                    cv_rect(0, y - 2, 240, 20, C_LINE);
+                cv_text(12, y, &FONT_S, t, lit ? C_WHITE : C_GRAY);
+                if (user_used(s)) {
+                    name_of(PRE_USER + s, nm);
+                    cv_text(52, y, &FONT_S, nm[0] ? nm : "(NO NAME)", lit ? C_WHITE : C_HI);
+                    if (set.preset == PRE_USER + s)
+                        cv_text(236 - text_w(&FONT_XS, "LOADED"), y + 2, &FONT_XS, "LOADED", C_GRAY);
+                } else {
+                    cv_text(52, y, &FONT_S, "EMPTY", C_DIM);
+                }
             }
+            if (i == 1u) {
+                if (sv.del_ask) {
+                    cv_text(4, 48, &FONT_XS, "DELETE THIS PRESET?", C_WHITE);
+                    x = help_item(4, 64, "REC", "DELETE");
+                    help_item(x, 64, "ANY OTHER", "KEEP");
+                } else {
+                    x = help_item(4, 48, "REC", user_used(sv.slot) ? "SAVE OVER" : "SAVE HERE");
+                    x = help_item(x, 48, "PLAY", "LOAD");
+                    x = help_item(4, 64, "OCT-", "DELETE");
+                    help_item(x, 64, "SAVE", "EXIT");
+                }
+            }
+            cv_blit(0, i == 0u ? VIEW_Y : 120u);
         }
     }
-    if (sv.confirm != CONFIRM_NONE)
-        cv_text(4, 66, &FONT_XS, sv.confirm == CONFIRM_DELETE ? "DELETE IT?  REC: YES  ANY OTHER: NO"
-                                                               : "OVERWRITE IT?  REC: YES  ANY OTHER: NO", C_WHITE);
-    else
-        cv_text(4, 66, &FONT_XS, "REC SAVE  PLAY LOAD  OCT- DELETE", C_DIM);
-    cv_blit(0, 120u);
 }
 
 /* the footer: the input's level, the buffer, the keys' transposition and octave, grains sounding */

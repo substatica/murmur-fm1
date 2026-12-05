@@ -41,6 +41,7 @@ typedef struct {
     float spread;     /* 0..1: random stereo placement */
     float feedback;   /* 0..1: the cloud written back into the buffer (soft-limited, low end removed) */
     float mix;        /* 0..1: dry .. wet */
+    float gain;       /* the input's gain, linear (1: as it comes), before everything: the buffer, the meter, the dry */
     /* FX, on the cloud (the wet signal; MIX still sets dry against all of it) */
     float detune;     /* 0..1: each grain's own random pitch, up to +-100 cents (curved: fine near 0) */
     float reverb;     /* 0..1: Clouds' reverb, how much */
