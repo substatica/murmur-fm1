@@ -18,8 +18,9 @@
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
  *   HOME        the GRAIN page; held: OPTIONS (SELECT a row, any knob its value, HOME back): INPUT
- *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept), BIRDS (FREE: the flock may swoop out
- *               of the window and back; INSIDE: kept in it), SAVER (ON: after 30 s untouched, the birds alone
+ *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept),
+ *               BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the
+ *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (ON: after 30 s untouched, the birds alone
  *               fill the screen; the next touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
  *               USER+FACT), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
@@ -109,6 +110,8 @@ typedef struct {
     uint8_t restore;                         /* OPTIONS' RESTORE: 1 power-on as it was left (LAST), 0 MURMUR's */
     uint8_t preset;                          /* the preset loaded (PRE_*: factory 0.., user PRE_USER + slot; NO_PRESET) */
     uint8_t edited;                          /* .. and changed since */
+    uint8_t accent;                          /* OPTIONS' COLOR: the screen's theme (gfx.c PALETTES; APP_PALETTE, amber,
+                                              * by default). (MRMA saves of 44 bytes, before it, load: amber) */
 } settings_t;
 typedef struct {                             /* MRM9's (and MRM8's, the first 36 or 40 bytes of it) */
     uint32_t magic;
@@ -118,6 +121,7 @@ typedef struct {                             /* MRM9's (and MRM8's, the first 36
 } settings9_t;
 #define SET_SIZE_OLD 36u                     /* (MRM8 saves: 36 bytes before SCALE, 40 after; both load) */
 #define SET_SIZE_8 40u
+#define SET_SIZE_A 44u
 static settings_t set;
 /* "LAST": the settings saved by themselves, SAVE_IDLE_MS after the last change and SAVE_EVERY_MS at most apart (each
  * save erases a flash sector: a pair of them takes ~100,000 each); what a power cut takes is that last stretch */
@@ -389,6 +393,7 @@ static void settings_defaults(void)
     set.restore = 1;
     set.preset = 0;                          /* (the defaults are MURMUR's) */
     set.edited = 0;
+    set.accent = APP_PALETTE;
 }
 
 static void sound_defaults(void)             /* RESTORE off: power-on as MURMUR, the options (and GAIN) kept */
@@ -414,8 +419,11 @@ static void settings_load(void)
         ((uint8_t *)&u)[i] = 0;
     settings_defaults();
     got = plat_store_load(OBJ_SETTINGS, &u, sizeof u);
-    if (got == (int)sizeof set && u.n.magic == SET_MAGIC) {
+    if ((got == (int)sizeof set || got == (int)SET_SIZE_A) && u.n.magic == SET_MAGIC) {
+        if (got == (int)SET_SIZE_A)
+            u.n.accent = APP_PALETTE;
         set = u.n;
+        got = (int)sizeof set;
     } else if ((u.o.magic == SET_MAGIC_9 && got == (int)sizeof u.o) ||
                (u.o.magic == SET_MAGIC_8 && (got == (int)SET_SIZE_OLD || got == (int)SET_SIZE_8))) {
         if (u.o.magic == SET_MAGIC_8) {      /* (MRM8: the presets' fields as new) */
@@ -443,6 +451,7 @@ static void settings_load(void)
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
          set.page < NPAGES && set.contain <= 1u && set.midi_ch <= 16u && set.saver_off <= 1u &&
          set.scale < NSCALES && set.scroll < 4u && set.glide <= 20u && set.restore <= 1u && set.edited <= 1u &&
+         set.accent < NPALETTES &&
          (set.preset < NFACT || (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER) || set.preset == NO_PRESET ||
           set.preset == PRE_RANDOM);
     for (i = 0; ok && i < NP; i++)
@@ -457,6 +466,7 @@ static void settings_load(void)
         bank_shown(&b);
     }
     mo.act = 0;
+    palette_set(set.accent);                 /* (the platform set APP_PALETTE before: this is the one kept) */
 }
 
 void app_init(void)
@@ -1019,9 +1029,9 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept by themselves (LAST, with the sound) */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "SAVER", "SCALE", "PRESETS", "GLIDE", "RESTORE",
-                                            "MIDI CH"};
+enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SCALE", "PRESETS", "GLIDE",
+                                            "RESTORE", "MIDI CH"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -1033,6 +1043,7 @@ static void opt_text(uint32_t o, char *b)
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
     case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
     case OPT_SAVER: text_cat(b, set.saver_off ? "OFF" : "ON"); break;
+    case OPT_COLOR: text_cat(b, PALETTES[set.accent % NPALETTES].name); break;
     case OPT_SCALE: text_cat(b, SCALE_NAME[set.scale < NSCALES ? set.scale : 0]); break;
     case OPT_PRESETS: text_cat(b, SCROLL_NAME[set.scroll & 3u]); break;
     case OPT_GLIDE:
@@ -1093,6 +1104,11 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         if (set.restore == (e > 0))
             return;
         set.restore = (uint8_t)(e > 0);
+        break;
+    case OPT_COLOR:                          /* the themes, round */
+        set.accent = (uint8_t)((set.accent + (e > 0 ? 1u : NPALETTES - 1u)) % NPALETTES);
+        palette_set(set.accent);
+        ui.redraw = 1;                       /* (all of the screen in the new colour) */
         break;
     case OPT_SAVER:
         if (set.saver_off == (e < 0))
@@ -1415,7 +1431,8 @@ static void input(void)
                     page_go(PG_GRAIN);
             }
             ui.home_at = 0;
-        } else if (!ui.home_held && plat_ms() - ui.home_at >= HOME_HOLD_MS) {
+        } else if (!ui.home_held && (plat_ms() | 1u) - ui.home_at >= HOME_HOLD_MS) {   /* (| 1 as home_at: */
+            /* else a press at an even ms is a ms ahead of the clock, and held at once) */
             ui.home_held = 1;
             opt_open(1);
         }
@@ -2044,7 +2061,8 @@ void app_frame(void)
         ui.touched = now;
     }
     morph_tick();
-    if (set_dirty && !mo.act && now - dirty_at >= SAVE_IDLE_MS && (!saved_at || now - saved_at >= SAVE_EVERY_MS)) {
+    if (set_dirty && !mo.act && now - dirty_at >= SAVE_IDLE_MS &&
+        (!saved_at || (now | 1u) - saved_at >= SAVE_EVERY_MS)) {   /* (| 1 as saved_at) */
         saved_at = now | 1u;                 /* LAST: the sound and the options, kept a while after a change (and no
                                               * more often than SAVE_EVERY_MS: each save erases a flash sector) */
         if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0)
