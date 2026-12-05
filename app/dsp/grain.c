@@ -427,18 +427,42 @@ uint32_t gr_form(float *strength)
     return F.shape_now;
 }
 
+/* a sounding grain's envelope now, 0 .. 32768: cl_play's CL_FADES, at the grain's place in it (for the screen) */
+static int32_t grain_env(const cl_grain_t *g)
+{
+    int32_t x = (int32_t)(g->eph >> 16), y = 32768 - x, e = 32768;
+    if (g->pre)
+        return 0;                                 /* (not yet started, this block) */
+    if (x < g->fa)
+        e = (x * g->ka) >> 12;
+    if (y < g->fr) {
+        int32_t e2 = (y * g->kr) >> 12;
+        if (e2 < e)
+            e = e2;
+    }
+    if (g->curve)
+        e += (g->curve * (cl_tab(CL_WIN, e) - e)) >> 15;
+    return e < 0 ? 0 : e > 32768 ? 32768 : e;
+}
+
 uint32_t gr_flock(gr_bird_t *b, uint32_t max)
 {
-    uint32_t i, s, singing = 0;
-    for (s = 0; s < CL_NG; s++)                   /* the birds whose grains sound now */
-        if (G.cl.g[s].on && F.of_slot[s] < 32u)
-            singing |= 1u << F.of_slot[s];
+    uint32_t i, s;
+    uint8_t level[FL_N] = {0};
+    for (s = 0; s < CL_NG; s++)                   /* the birds whose grains sound now, and how loud their envelopes */
+        if (G.cl.g[s].on && F.of_slot[s] < FL_N) {
+            uint32_t l = (uint32_t)(grain_env(&G.cl.g[s]) * 255) >> 15;
+            l = l ? l : 1u;                       /* (sounding: never quite 0) */
+            if (l > level[F.of_slot[s]])
+                level[F.of_slot[s]] = (uint8_t)(l > 255u ? 255u : l);
+        }
     for (i = 0; i < FL_N && i < max; i++) {
         float y = F.b[i].y < -1.0f ? -1.0f : F.b[i].y > 1.0f ? 1.0f : F.b[i].y;
         b[i].pos = (uint16_t)(flock_pos(&F.b[i]) * 65535.0f);
         b[i].pan = (int16_t)(y * 32767.0f);
         b[i].depth = (int8_t)((F.b[i].z < -1.0f ? -1.0f : F.b[i].z > 1.0f ? 1.0f : F.b[i].z) * 127.0f);
-        b[i].singing = (uint8_t)(singing >> i & 1u);
+        b[i].level = level[i];
+        b[i].singing = level[i] != 0;
     }
     return i;
 }

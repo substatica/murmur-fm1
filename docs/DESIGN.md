@@ -113,14 +113,14 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
   the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds ride it at small offsets, SWIRL now their
   scatter round it (0 a tight playhead, up to half the window either side), their heights spread evenly for varied
-  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The view draws the
-  playhead.
+  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The birds riding it show
+  the playhead (no line is drawn).
 - **SCATTER** (FLOCK K4): each grain's start drawn at random along the path, fresh for every grain, so no pattern
   repeats. FWD/REV: up to half the window either side of its bird along the travel, with a pan drawn toward a random
   one. A formation: a point along its own path near the bird's (up to half the path away: further along the coil,
   the knot, the strand), turned and projected as the birds are. The free murmuration: a nudge round the bird. 0 is
   as before. In FWD/REV the birds also wander round the playhead (random walks, SWIRL the range) instead of sitting
-  in a fixed line. The view marks where the sounding grains read, as ticks along its foot.
+  in a fixed line.
 - **MORPH**: the flock wanders between the formations and the free flock by itself. It picks any other state at
   random, glides straight there (eased in and out, not through the formations between, as FORM's knob does), holds
   it, then picks again. Turned up, the holds shorten from ~12 s to ~1 s and the glides from ~6 s to ~1 s (each hold

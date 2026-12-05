@@ -432,6 +432,19 @@ static void test_singing(void)
         singing += b[i].singing;
     CHECK(s.active > 0, "no grains sounding at density 0.9");
     CHECK(singing > 0 && singing <= s.active, "%u birds singing, %u grains sounding", singing, s.active);
+    {                                         /* their levels follow the envelope: some low (fading), some near full */
+        uint32_t k, lo = 255, hi = 0;
+        for (k = 0; k < 40u; k++) {
+            run(&p, 0.02, 1, 0.01, 0, &t);
+            n = gr_flock(b, GR_MAX_GRAINS);
+            for (i = 0; i < n; i++)
+                if (b[i].level) {
+                    lo = b[i].level < lo ? b[i].level : lo;
+                    hi = b[i].level > hi ? b[i].level : hi;
+                }
+        }
+        CHECK(lo < 100u && hi > 200u, "bird levels only %u..%u (the envelope: low while fading, full between)", lo, hi);
+    }
 }
 
 static void test_quality(void)

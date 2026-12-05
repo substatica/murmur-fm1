@@ -115,8 +115,8 @@ static void flock_init(uint32_t seed)
     F.s0 = F.s1 = 0;
     F.sm = 0.0f;
     for (i = 0; i < FL_N; i++) {                  /* FWD / REV: offsets and heights to start from, then wandering */
-        F.off[i] = ((float)i / (float)(FL_N - 1) - 0.5f) * 2.0f;
-        F.hgt[i] = (float)((i * 7u) % FL_N) / (float)(FL_N - 1) * 2.0f - 1.0f;
+        F.off[i] = 0.0f;                          /* (each wanders round its home from there: fl_motion_step) */
+        F.hgt[i] = 0.0f;
     }
     F.rot[0] = F.rot[1] = F.rot[2] = F.flow = 0.0f;
     F.ax = F.ay = 0.0f;
@@ -295,9 +295,9 @@ static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
 }
 
 /* MODE FWD / REV: plain scanning granular. A playhead sweeps the window, FORWARD from its oldest edge to its newest
- * (then round again), REVERSE the other way, one sweep in SPEED's seconds; the birds ride it, each wandering round
- * it (a random walk, ~1 s to cross its range: SWIRL the range, 0 a tight playhead .. half the window either side) and
- * up and down the stereo field the same way. Flat, full level: no formation. Each grain still plays forwards; only
+ * (then round again), REVERSE the other way, one sweep in SPEED's seconds; the birds ride it, each at its own home
+ * spread evenly across a range round it (SWIRL the range: 0 a tight playhead .. the whole window either side) and up
+ * the stereo field, wandering round that home. Flat, full level: no formation. Each grain still plays forwards; only
  * where they start moves (and SCATTER, flock_next, throws each one further along the path, at random) */
 #define FL_FLOCK 0
 #define FL_FWD 1
@@ -305,7 +305,7 @@ static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
 static void fl_motion_step(float swirl, float dt)
 {
     uint32_t i;
-    float dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f), sc = 0.03f + 0.47f * swirl;
+    float dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f), sc = 0.05f + 0.95f * swirl;
     F.play_x += F.motion == FL_FWD ? -dx : dx;    /* (x: -1 newest .. +1 oldest; forward plays toward the newest) */
     if (F.play_x < -1.0f)
         F.play_x += 2.0f;
@@ -314,18 +314,24 @@ static void fl_motion_step(float swirl, float dt)
     F.strength = 0.0f;
     for (i = 0; i < FL_N; i++) {
         bird_t *b = &F.b[i];
-        float x;
-        F.off[i] += fl_rand() * 6.0f * dt - F.off[i] * 0.3f * dt;   /* wandering, held to -1 .. 1 */
-        F.hgt[i] += fl_rand() * 6.0f * dt - F.hgt[i] * 0.3f * dt;
-        F.off[i] = F.off[i] < -1.0f ? -1.0f : F.off[i] > 1.0f ? 1.0f : F.off[i];
-        F.hgt[i] = F.hgt[i] < -1.0f ? -1.0f : F.hgt[i] > 1.0f ? 1.0f : F.hgt[i];
-        x = F.play_x + F.off[i] * sc;
+        /* each bird has its own home, spread evenly across the range (-1 .. 1) and up the stereo field, and wanders
+         * round it (a random walk, held to +-0.35 of the range): spread across the whole range, never bunched */
+        float home = ((float)i / (float)(FL_N - 1) - 0.5f) * 2.0f;
+        float hy = (float)((i * 7u) % FL_N) / (float)(FL_N - 1) * 2.0f - 1.0f, x, o;
+        F.off[i] += fl_rand() * 4.0f * dt - F.off[i] * 0.5f * dt;
+        F.hgt[i] += fl_rand() * 4.0f * dt - F.hgt[i] * 0.5f * dt;
+        F.off[i] = F.off[i] < -0.35f ? -0.35f : F.off[i] > 0.35f ? 0.35f : F.off[i];
+        F.hgt[i] = F.hgt[i] < -0.35f ? -0.35f : F.hgt[i] > 0.35f ? 0.35f : F.hgt[i];
+        o = home + F.off[i];
+        o = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
+        x = F.play_x + o * sc;
         while (x > 1.0f)                          /* round the window, as the playhead */
             x -= 2.0f;
         while (x < -1.0f)
             x += 2.0f;
         b->x = x;
-        b->y = F.hgt[i];
+        o = hy + F.hgt[i];
+        b->y = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
         b->z = 0.0f;
         b->vx = b->vy = 0.0f;
     }

@@ -324,10 +324,11 @@ static void value_text(uint32_t p, char *b)
     case P_SWIRL:                            /* MURMUR: one turn of the formation (flock.c: 0.9 x SWIRL radians a
                                               * second); FWD / REV: the grains' scatter round the playhead, +- seconds
                                               * of the buffer (flock.c fl_motion_step: 0.03 .. 0.5 of the half window) */
-        if (set.v[P_MODE]) {
-            float half = v01(P_WIDTH) * 2.972f * (float)(1u << set.v[P_QUAL]) * 0.5f;
+        if (set.v[P_MODE]) {                 /* the birds' range round the playhead, as a share of the window either
+                                              * side (flock.c: 0.05 .. 1 of the half window: +-2 .. +-50 %) */
             text_cat(b, "+-");
-            num1_text((0.03f + 0.47f * (float)v / 127.0f) * half, b + 2, "s");
+            int_text((int32_t)((0.05f + 0.95f * (float)v / 127.0f) * 50.0f + 0.5f), b + 2, 0);
+            text_cat(b, "%");
         } else if (v == 0u)
             text_cat(b, "STILL");
         else
@@ -339,19 +340,16 @@ static void value_text(uint32_t p, char *b)
     case P_SPEED:                            /* FWD / REV: one sweep of the window, 20 s / 100^speed */
         num1_text(20.0f / fm_powf(100.0f, (float)v / 127.0f), b, "s");
         break;
-    case P_SCATTER: {                        /* how far a grain's start may be thrown (flock.c flock_next): FWD / REV
-                                              * and the free flock in seconds of the buffer either side; a formation
-                                              * as a share of its path either side */
-        float half = v01(P_WIDTH) * 2.972f * (float)(1u << set.v[P_QUAL]) * 0.5f, s = (float)v / 127.0f;
+    case P_SCATTER: {                        /* how far a grain's start may be thrown, either side (flock.c
+                                              * flock_next): FWD / REV up to half the window (+-50 %), the free flock a
+                                              * quarter, a formation up to half its path */
+        float s = (float)v / 127.0f;
         if (v == 0u)
             text_cat(b, "OFF");
-        else if (!set.v[P_MODE] && set.v[P_FORM]) {
+        else {
             text_cat(b, "+-");
-            int_text((int32_t)(s * 50.0f + 0.5f), b + 2, 0);
+            int_text((int32_t)(s * (set.v[P_MODE] || set.v[P_FORM] ? 50.0f : 25.0f) + 0.5f), b + 2, 0);
             text_cat(b, "%");
-        } else {
-            text_cat(b, "+-");
-            num1_text(s * half * (set.v[P_MODE] ? 1.0f : 0.5f), b + 2, "s");
         }
         break;
     }
@@ -600,6 +598,16 @@ static void draw_header(void)
     cv_blit(0, 0);
 }
 
+/* a .. b by t (0 .. 255), RGB565 */
+static uint16_t mix565(uint16_t a, uint16_t b, uint32_t t)
+{
+    int32_t ar = a >> 11, ag = (a >> 5) & 63, ab = a & 31, br = b >> 11, bg = (b >> 5) & 63, bb = b & 31;
+    ar += (br - ar) * (int32_t)t / 255;
+    ag += (bg - ag) * (int32_t)t / 255;
+    ab += (bb - ab) * (int32_t)t / 255;
+    return (uint16_t)(ar << 11 | ag << 5 | ab);
+}
+
 /* the murmuration: the buffer (oldest left, now right), the window the flock flies in, the birds (lit: a grain from
  * it sounds now) */
 #define VIEW_Y 34
@@ -627,18 +635,7 @@ static void draw_view(void)
     }
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
-    {
-        int32_t ph = gr_playhead();          /* FWD / REV: the playhead */
-        if (ph >= 0)
-            cv_rect(239 - (int32_t)((uint32_t)ph * 239u / 65535u), 0, 1, VIEW_H, C_HI);
-    }
-    {                                        /* where the sounding grains read now: ticks along the foot */
-        uint16_t age[GR_MAX_GRAINS];
-        uint32_t k, na = gr_grain_ages(age, GR_MAX_GRAINS);
-        for (k = 0; k < na; k++)
-            cv_rect(239 - (int32_t)((uint32_t)age[k] * 239u / 65535u), VIEW_H - 5, 1, 5, C_HI);
-    }
-    nb = gr_flock(b, GR_MAX_GRAINS);
+    nb = gr_flock(b, GR_MAX_GRAINS);         /* (FWD / REV: the birds riding it show the playhead; no line drawn) */
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
         uint8_t order[GR_MAX_GRAINS];
@@ -674,10 +671,12 @@ static void draw_view(void)
         for (i = 0; i < nb; i++) {
             uint32_t q = order[i];
             int32_t r = 1 + (127 - b[q].depth) / 100;   /* near birds bigger: radius 1 (far) .. 3 (near) */
-            if (b[q].singing)
-                cv_rect(bx[q] - r - 1, by[q] - r - 1, 2 * r + 3, 2 * r + 3, C_HI);
-            else
-                cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1, b[q].depth > 40 ? C_DIM : C_GRAY);
+            uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
+            if (b[q].level) {                 /* singing: brightening and dimming with its grain's envelope */
+                int32_t rr = r + (b[q].level > 96u ? 1 : 0);
+                cv_rect(bx[q] - rr, by[q] - rr, 2 * rr + 1, 2 * rr + 1, mix565(rest, C_HI, b[q].level));
+            } else
+                cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1, rest);
         }
     }
     if (frozen)

@@ -85,6 +85,7 @@ typedef struct {
     int16_t pan;
     int8_t depth;     /* FORM's depth: -127 near .. 127 far (0 in the free flock) */
     uint8_t singing;
+    uint8_t level;    /* its grain's envelope now, 0 .. 255 (the loudest, if more than one), as the grain plays it */
 } gr_bird_t;
 uint32_t gr_flock(gr_bird_t *b, uint32_t max);
 /* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. 5 LISSAJOUS, and how
