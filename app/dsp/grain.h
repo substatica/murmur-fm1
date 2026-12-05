@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #define GR_MAX_GRAINS 24u          /* compiled-in maximum; gr_params.grains caps it at run time */
+#define GR_ARP 10u                 /* ARP's pattern, steps at most (gr_params.arp) */
 #define GR_NOTES 6u                /* notes held at once (gr_params.notes) */
 #define GR_SPECIES 6u              /* the free flock's species (flock.c): STARLING DUNLIN GOOSE PIGEON JACKDAW SWALLOW */
 #define GR_FORMS 15u               /* FORM's formations: SPHERE TORUS HELIX KNOT CUBE LISSA WAVE GYRO BLOOM VORTEX GALAXY
@@ -72,6 +73,8 @@ typedef struct {
                        * own sounding at once (one each half SIZE), alongside the cloud at PITCH; a new note's first
                        * grain starts at once */
     int8_t notes[GR_NOTES];   /* .. each in semitones from PITCH (C4: 0) */
+    uint8_t arp_n;    /* ARP: each new grain (the cloud's and the notes') the next step of the pattern, round (0: off) */
+    int8_t arp[GR_ARP];       /* .. its steps, semitones on top of the grain's pitch */
 } gr_params_t;
 
 typedef struct {

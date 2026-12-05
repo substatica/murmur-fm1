@@ -76,6 +76,7 @@ static struct {
     float sp_t, sp_next;                          /* the species' clock (s), and its next event (a wave, a turn, a swap) */
     float wave_x, wave_v;                         /* STARLING: the agitation wave's place across, and its speed (0: none) */
     float h0x, h0y, h1x, h1y, turn_t0;            /* DUNLIN: the heading before the turn and after it, and when */
+    float vhx, vhy;                               /* GOOSE: the V's heading, lagging the leader's (~1.2 s) */
     float roost_u, roost_a;                       /* SWALLOW: how far down the funnel (0..1, round), its turn */
     float vmax;                                   /* (this step's top speed) */
 } F;
@@ -153,6 +154,8 @@ static void flock_init(uint32_t seed)
     F.wave_v = 0.0f;
     F.wave_x = 0.0f;
     F.h0x = F.h1x = 1.0f;
+    F.vhx = 1.0f;
+    F.vhy = 0.0f;
     F.h0y = F.h1y = 0.0f;
     F.turn_t0 = -10.0f;
     F.roost_u = F.roost_a = 0.0f;
@@ -589,6 +592,16 @@ static void sp_prep(float swirl, float dt)
             F.leader = (uint8_t)((F.leader + 1u) % FL_N);
             F.sp_next = F.sp_t + (9.0f + 6.0f * fl_rand()) / pace;
         }
+        {                                         /* the V turns lazily after its leader: its heading eased toward
+                                                   * the leader's over ~1.2 s, never swung round at once */
+            float lx = F.b[F.leader].vx, ly = F.b[F.leader].vy, kh = dt / 1.2f;
+            sp_unit(&lx, &ly);
+            F.vhx += (lx - F.vhx) * kh;
+            F.vhy += (ly - F.vhy) * kh;
+            if (F.vhx * F.vhx + F.vhy * F.vhy < 1e-4f)
+                F.vhx = lx, F.vhy = ly;
+            sp_unit(&F.vhx, &F.vhy);
+        }
         for (i = 0; i < FL_N; i++) {              /* each follower's lazy drift from its place: a slow random walk
                                                    * (off: along the arm, hgt: out from it; FWD / REV's, unused here) */
             F.off[i] += fl_rand() * 1.6f * dt - F.off[i] * 0.25f * dt;
@@ -669,12 +682,13 @@ static int sp_target(uint32_t i, float *tx, float *ty)
     if (F.species == SP_GOOSE) {
         const bird_t *l = &F.b[F.leader];
         uint32_t r = (i + FL_N - F.leader) % FL_N;
-        float dx = l->vx, dy = l->vy, k = (float)((r + 1u) / 2u), side = (r & 1u) ? 1.0f : -1.0f;
+        float dx = F.vhx, dy = F.vhy, k = (float)((r + 1u) / 2u), side = (r & 1u) ? 1.0f : -1.0f;
         if (r == 0u)
             return 0;                             /* (the leader flies free) */
-        sp_unit(&dx, &dy);
         {                                         /* loose: uneven spacing, each bird drifting, the arms opening and
-                                                   * closing out of step (never a ruled V) */
+                                                   * closing out of step (never a ruled V); turned by the V's lagging
+                                                   * heading (sp_prep), not the leader's own, so it swings round
+                                                   * slowly, and the birds further back come round later still */
             float arm = 1.0f + 0.3f * fl_sin(F.sp_t * 0.23f + side * 1.3f);
             float along = k * 0.065f * (1.0f + 0.35f * F.off[i]) + F.off[i] * 0.06f;
             float out = side * k * 0.05f * arm + F.hgt[i] * 0.09f;
@@ -825,7 +839,10 @@ static void flock_step(float swirl)
         {                                         /* GOOSE, SWALLOW: drawn to its place in the V or the funnel */
             float tx, ty;
             if (F.strength < 0.999f && sp_target(i, &tx, &ty)) {
-                float ks = (F.species == SP_SWALLOW ? 0.08f : 0.03f) * (1.0f - F.strength);   /* (GOOSE: lagging) */
+                float ks = F.species == SP_SWALLOW ? 0.08f : 0.025f / (1.0f + 0.12f * (float)(((i + FL_N - F.leader) %
+                                                   FL_N + 1u) / 2u));   /* (GOOSE: lazy, the more so down the V:
+                                                   * the last birds take a turn ~3x later than the first) */
+                ks *= 1.0f - F.strength;
                 b->x += (tx - b->x) * ks;
                 b->y += (ty - b->y) * ks;
             }

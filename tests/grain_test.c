@@ -145,6 +145,40 @@ static void test_level(void)
     CHECK(none < 1.0, "level 0: rms %.0f", none);
 }
 
+/* ARP: each grain the next step of the pattern; a sine in, the wet's zero crossings rise with the steps' pitch */
+static double arp_zc(uint32_t n, int8_t a0, int8_t a1)
+{
+    static int32_t in[512], out[512];
+    gr_params_t p;
+    uint32_t i, k, zc = 0, cnt = 0;
+    int32_t last = 0;
+    gr_defaults(&p);
+    p.mix = 1.0f;
+    p.arp_n = (uint8_t)n;
+    p.arp[0] = a0;
+    p.arp[1] = a1;
+    gr_init(ring, RING_LOG2, 5);
+    for (i = 0; i < 4u * SR; i += 256u) {
+        sine(in, i, 256);
+        gr_process(&p, in, out, 256);
+        if (i >= 2u * SR)
+            for (k = 0; k < 512u; k += 2u) {
+                zc += (out[k] >= 0) != (last >= 0);
+                last = out[k];
+                cnt++;
+            }
+    }
+    return (double)zc / (double)cnt;
+}
+
+static void test_arp(void)
+{
+    double off = arp_zc(0, 0, 0), up = arp_zc(1, 12, 0), alt = arp_zc(2, 0, 12);
+    printf("  arp: zero crossings off %.4f, octave up %.4f, 0/12 %.4f%c", off, up, alt, 10);
+    CHECK(up > off * 1.7 && up < off * 2.3, "arp +12: %.4f against %.4f", up, off);
+    CHECK(alt > off * 1.15 && alt < up * 0.9, "arp 0/12: %.4f between %.4f and %.4f", alt, off, up);
+}
+
 /* SPECIES: each flies, sounds, stays mostly in sight; JACKDAW in pairs; SWALLOW's funnel narrows and widens */
 static void test_species(void)
 {
@@ -952,6 +986,7 @@ int main(void)
     test_dry();
     test_gain();
     test_level();
+    test_arp();
     test_wet_and_freeze();
     test_no_grains_at_noon();
     test_deterministic();
