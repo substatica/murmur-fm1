@@ -40,7 +40,6 @@
 #define FL_OUT 1.0f                              /* past this (x or y) a bird is out of the window: unseen, silent */
 
 #define FL_SHAPES GR_FORMS                       /* SPHERE .. GALAXY, HYPER ICOSA MOBIUS HOPF (fl_shape) */
-enum { FL_CUBE_S = 4, FL_GYRO_S = 7, FL_HYPER_S = 11, FL_ICOSA_S = 12, FL_MOBIUS_S = 13, FL_HOPF_S = 14 };
 
 typedef struct {
     float x, y, vx, vy;
@@ -318,50 +317,6 @@ static void fl_shape(uint32_t s, float fi, float flow, float *p)   /* fi: the pl
         p[0] = p[1] = p[2] = 0.0f;
         break;
     }
-}
-
-/* formation s's edges for the screen (gr_form_edges): pairs of birds. CUBE: its corners (0..7) one coordinate
- * apart; HYPER: its corners (0..15) one bit apart (32); ICOSA: the outer corners (0..11) an edge apart (30); GYRO
- * and HOPF: round each ring of 8 */
-static uint32_t fl_edges(uint32_t s, uint8_t (*e)[2], uint32_t max)
-{
-    uint32_t n = 0, i, j;
-    switch (s) {
-    case FL_CUBE_S:
-        for (i = 0; i < 8u; i++)
-            for (j = i + 1u; j < 8u && n < max; j++) {
-                uint32_t d = (FL_CUBE[i][0] != FL_CUBE[j][0]) + (FL_CUBE[i][1] != FL_CUBE[j][1]) +
-                             (FL_CUBE[i][2] != FL_CUBE[j][2]);
-                if (d == 1u)
-                    e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)j;
-            }
-        break;
-    case FL_HYPER_S:
-        for (i = 0; i < 16u; i++)
-            for (j = 0; j < 4u && n < max; j++)
-                if ((i ^ (1u << j)) > i)
-                    e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)(i ^ (1u << j));
-        break;
-    case FL_ICOSA_S:
-        for (i = 0; i < 12u; i++)
-            for (j = i + 1u; j < 12u && n < max; j++) {
-                float a[3], b[3], dx, dy, dz;
-                fl_shape(FL_ICOSA_S, (float)i, 0.0f, a);
-                fl_shape(FL_ICOSA_S, (float)j, 0.0f, b);
-                dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
-                if (dx * dx + dy * dy + dz * dz < 0.8f)   /* (edge 2 x 0.42: 0.71 squared; the next nearest 1.92) */
-                    e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)j;
-            }
-        break;
-    case FL_GYRO_S:
-    case FL_HOPF_S:
-        for (i = 0; i < FL_N && n < max; i++)
-            e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)(i % 8u == 7u ? i - 7u : i + 1u);
-        break;
-    default:
-        break;
-    }
-    return n;
 }
 
 /* FORM 0..1 -> how strongly the birds keep to a formation, and which (0 .. FL_SHAPES-1, fractional: a morph) */

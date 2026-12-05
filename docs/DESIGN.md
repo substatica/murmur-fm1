@@ -110,12 +110,11 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   from it, so its inner and outer cubes trade places), **ICOSA** (a breathing icosahedron, a smaller one spinning
   inside), **MOBIUS** (a Möbius strip, the birds running along its two edges and swapping through the twist) and
   **HOPF** (three linked rings of the Hopf fibration, turning in 4D so they slide through one another). The view
-  draws the CUBE's, HYPER's and ICOSA's edges and GYRO's and HOPF's rings. The birds flow along the curves, and the formation tumbles about three axes and is seen in perspective,
+  draws the birds alone, no lines. The birds flow along the curves, and the formation tumbles about three axes and is seen in perspective,
   all at SWIRL's pace (at SWIRL 0 it holds still, but still forms). Each bird is pulled to its place in about 25 ms,
   the boids' own forces giving way. The projection is what sounds: x where in the window the grain reads, y its
   pan, and **depth its level** (near 1.0, far 0.6), so a turning shape brings grains forward and back. FORM 0 is
-  the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer, and joins the
-  curves' birds (torus, helix strands, knot, Lissajous) with faint lines.
+  the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer.
 - **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here), or **FWD** / **REV**,
   plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
   the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds ride it at small offsets, SWIRL now their

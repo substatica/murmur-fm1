@@ -486,8 +486,6 @@ void gr_stats(gr_stats_t *s)
     s->fill_q16 = (uint32_t)(((uint64_t)G.filled << 16) / G.len);
 }
 
-uint32_t gr_form_edges(uint32_t form, uint8_t (*e)[2], uint32_t max) { return fl_edges(form, e, max); }
-
 uint32_t gr_grain_ages(uint16_t *age, uint32_t max)
 {
     uint32_t i, k = 0, w = G.w;

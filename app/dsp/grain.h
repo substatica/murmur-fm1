@@ -97,9 +97,6 @@ uint32_t gr_flock(gr_bird_t *b, uint32_t max);
 /* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. GR_FORMS - 1, and how
  * strongly it holds (0: the free flock .. 1) */
 uint32_t gr_form(float *strength);
-/* formation `form`'s edges, as pairs of birds (gr_flock's order) to join on the screen: the CUBE's, the HYPER cube's,
- * the ICOSA's, GYRO's and HOPF's rings; 0 for the others (the screen joins those in order, or not at all) */
-uint32_t gr_form_edges(uint32_t form, uint8_t (*e)[2], uint32_t max);
 /* FORWARD / REVERSE: the playhead's place in the buffer, 0 = newest .. 65535 = oldest (as gr_bird_t.pos); -1 in FLOCK */
 int32_t gr_playhead(void);
 /* the ring's samples between ago_lo and ago_hi samples behind the head: min and max (for drawing the buffer) */
