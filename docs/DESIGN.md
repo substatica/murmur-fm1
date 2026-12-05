@@ -62,10 +62,11 @@ Behaviour kept from upstream:
 | Delay line (32,768 int16) | 64 KiB | RAM |
 | fm1-base's USB input block, misc. | ~2 KiB | pool |
 | Engine state (24 grains, 24 birds, feedback line) | ~2 KiB | RAM |
-| User presets as shown: 16 names and which slots are used (the values stay in flash; a load or save reads the 612-byte bank onto the stack) | 162 B | pool |
-| A preset's glide (from, to, timing) | ~150 B | RAM |
+| User presets as shown: 16 names and which slots are used (the values stay in flash; a load or save reads the 820-byte bank onto the stack) | 162 B | pool |
+| A preset's glide (from, to, timing) | ~220 B | RAM |
+| The LFO, DRIVE and CHORUS state | ~60 B | RAM |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,256 of 98,304. Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,472 of 98,304. Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
@@ -165,6 +166,17 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
     (600 Hz to 16 kHz), LEVEL how much is added.
   - **REVERB** (`reverb.c`): Clouds' reverb (MIT), the Griesinger/Dattorro topology with Clouds' delay lengths and
     modulation, ported to C. REVERB is Clouds' amount (× 0.54), DECAY its time (0.35–0.98), DAMP its loop low-pass.
+  - **DRIVE** (`fx.c`, murmur's; before the delay and reverb): the cloud through a gain of 1 + 39 × DRIVE² into
+    TYPE's curve: SOFT (x / (1 + |x|)), HARD (a clip), FOLD (a triangle wavefolder), BITS (bit depth and sample rate
+    crushed together). TONE is a one-pole low-pass after it (800 Hz to 16 kHz); LEVEL crossfades it in, trimmed to
+    sit near the clean level.
+  - **CHORUS** (`fx.c`; after the delay): a tap on the delay's line (no buffer of its own) at 12 ms ± DEPTH × 8 ms,
+    swept by a sine at RATE (0.05–5 Hz), the right channel a quarter turn behind. It needs the delay line: off while
+    the delay is. MIX adds it.
+- **LFO** (MOTION's second row; the app's, per frame): RATE 0.02–10 Hz, SHAPE SINE, TRI, SAW, SQUARE, S+H (a new
+  random value each cycle) or DRIFT (glides between random values), DEPTH up to ± half the range round the knob's
+  value, DEST any of the sound's parameters (not the switches, GAIN or QUAL). The knob shows where it is set, the
+  sound follows the LFO. Off at DEPTH 0.
 - **Feedback** follows Clouds: `in += fb × (SoftLimit(1.4 × fb × cloud + in) − in)`, with the cloud's low end cut
   first (20–120 Hz, rising with the amount, as KARMA does).
 - **Output**: dry and wet crossfade (`1 − (1 − m)²` / `1 − m²`, both 3/4 at noon), then a limiter that is
@@ -188,9 +200,9 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (rows: WIDTH, SWIRL, SPREAD, SCATTER; SPECIES), **MOTION** (MODE, SPEED, FORM, MORPH), **FX** (rows: REVERB — DETUNE, REVERB, DECAY, DAMP; DELAY — TIME, REPEATS, TONE, LEVEL), **GLOBAL** (GAIN, FDBK, MIX, QUAL) |
-| ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION, GLO → GLOBAL, FX → FX (again: its DELAY row, and back). The current page's shortcut is lit |
-| ALGO encoder | the page's rows of four, down and up (a page with more than one shows a mark a row down its right edge, this one lit). FLOCK and FX have two now; the rows leave room for more parameters |
+| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (rows: WIDTH, SWIRL, SPREAD, SCATTER; SPECIES), **MOTION** (rows: MODE, SPEED, FORM, MORPH; LFO — RATE, DEPTH, SHAPE, DEST), **FX** (rows: REVERB — DETUNE, REVERB, DECAY, DAMP; DELAY — TIME, REPEATS, TONE, LEVEL; DRIVE — DRIVE, TYPE, TONE, LEVEL; CHORUS — RATE, DEPTH, MIX), **GLOBAL** (GAIN, FDBK, MIX, QUAL) |
+| ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION (again: its LFO row, and back), GLO → GLOBAL, FX → FX (again: its next row). The current page's shortcut is lit |
+| ALGO encoder | the page's rows of four, down and up (a page with more than one shows a mark a row down its right edge, this one lit). FLOCK and MOTION have two, FX four |
 | PRESET encoder | the next (or previous) preset, round: what it steps through is OPTIONS' PRESETS |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
@@ -199,11 +211,11 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | held: grains stream at the key's pitch (C4 the sound's own), alongside the cloud; a chord plays each note (up to 6). OPTIONS' SCALE maps them |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | the **user presets**, listed (SAVE lit while they show): SELECT a slot (U01–U16), PLAY loads it, OCT− deletes it (REC confirms; anything else keeps it), REC names it and saves there. Naming: the keys type A–Z from F3 and a space on the top key, K1 turns the letter under the cursor through A–Z, 0–9 and `-+.!#&'/`, K2 moves the cursor, OCT+ erases the letter before it; REC saves (over one in use, as the screen warns), SAVE goes back to the list unsaved. SAVE or HOME leaves the list; a page's button goes to its page. The help shows each button as an orange tag before what it does |
-| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–47 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL, GAIN, FDBK, MIX, QUAL), CC 48 SPECIES; CC 64 FREEZE; program change 0–9 the factory presets, 10–25 the user slots |
+| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–47 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL, GAIN, FDBK, MIX, QUAL), CC 48 SPECIES, CC 49–59 DRIVE, TYPE, TONE, LEVEL, CHORUS RATE, DEPTH, MIX, LFO RATE, DEPTH, SHAPE, DEST; CC 64 FREEZE; program change 0–9 the factory presets, 10–25 the user slots |
 
 **Presets.** Ten factory presets (each the defaults and what it changes): MURMUR (the defaults), VAST (the longest
 grains at LOFI's 11.9 s, the window whole, reverb and delay at their most), SHIMMER, GLASS, DRIFT, TIDE, PULSE, SWARM,
-ORBIT, DEEP; and 16 user slots (`OBJ_PRESETS`). A load glides every parameter but MODE, QUAL and SPECIES (which switch at once) and GAIN (the source's, not a
+ORBIT, DEEP; and 16 user slots (`OBJ_PRESETS`). A load glides every parameter but MODE, QUAL, SPECIES, the DRIVE's TYPE and the LFO's SHAPE and DEST (which switch at once) and GAIN (the source's, not a
 preset's: kept)
 from where it is to the preset's over GLIDE, eased in and out; a knob turned meanwhile takes that parameter out of the
 glide. The header names the preset loaded, with `*` once anything has changed. **LAST**: the sound, the options and

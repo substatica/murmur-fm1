@@ -853,6 +853,41 @@ static void test_pitch_and_feedback_stay_finite(void)
     }
 }
 
+/* DRIVE (each type) and CHORUS: each changes the sound, none goes silent or wild */
+static void test_drive_chorus(void)
+{
+    gr_params_t p;
+    uint32_t t, k, h0 = 2166136261u;
+    double r0, r;
+    gr_defaults(&p);
+    p.mix = 1.0f;
+    gr_init(ring, RING_LOG2, 11);
+    gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
+    t = 0;
+    r0 = run(&p, 4.0, 1, 1.0, &h0, &t);
+    for (k = 0; k < 5u; k++) {                /* SOFT HARD FOLD BITS, then CHORUS */
+        uint32_t h = 2166136261u;
+        gr_defaults(&p);
+        p.mix = 1.0f;
+        if (k < 4u) {
+            p.drive = 0.7f;
+            p.drv_mix = 1.0f;
+            p.drv_type = (uint8_t)k;
+        } else {
+            p.ch_mix = 1.0f;
+            p.ch_depth = 1.0f;
+            p.ch_rate = 0.8f;
+        }
+        gr_init(ring, RING_LOG2, 11);
+        gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
+        t = 0;
+        r = run(&p, 4.0, 1, 1.0, &h, &t);
+        printf("  fx %u: rms %.0f (clean %.0f)\n", k, r, r0);
+        CHECK(h != h0, "fx %u: the same output as clean", k);
+        CHECK(r == r && r > r0 * 0.2 && r < r0 * 6.0, "fx %u: rms %f against clean %f", k, r, r0);
+    }
+}
+
 int main(void)
 {
     test_silence();
@@ -874,6 +909,7 @@ int main(void)
     test_sound_from_the_start();
     test_envelope();
     test_fx();
+    test_drive_chorus();
     test_pitch_and_feedback_stay_finite();
     if (failures) {
         printf("grain_test: %d failure(s)\n", failures);

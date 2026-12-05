@@ -138,7 +138,9 @@ static float size_curve(float v)
 static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
 #include "echo.c"                       /* the delay (needs soft_limit) */
+#include "fx.c"                         /* DRIVE, CHORUS (CHORUS reads the delay's line) */
 static ec_t EC;
+static fx_t FX;
 
 /* a grain's speed with DETUNE: the ratio times 2^(c / 1200), c uniform in +-detune_cents (a short series: |c| <=
  * 100 cents, error < 1e-5) */
@@ -236,6 +238,13 @@ void gr_defaults(gr_params_t *p)
     p->feedback = 0.0f;
     p->mix = 0.6f;
     p->gain = 1.0f;
+    p->drive = 0.0f;
+    p->drv_tone = 0.8f;
+    p->drv_mix = 0.0f;
+    p->drv_type = 0;
+    p->ch_rate = 0.4f;
+    p->ch_depth = 0.5f;
+    p->ch_mix = 0.0f;
     p->detune = 0.0f;
     p->reverb = 0.0f;
     p->decay = 0.5f;
@@ -259,6 +268,7 @@ void gr_fx_init(int16_t *reverb_buf, int16_t *delay_buf, uint32_t dly_log2)
     X.ec_on = delay_buf != 0;
     if (X.ec_on)
         ec_init(&EC, delay_buf, dly_log2);
+    fx_init(&FX);
 }
 
 static void ring_clear(void)
@@ -441,17 +451,20 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         wl[i] = wr[i] = 0;
     cl_play(&G.cl, &c, G.ring, G.mask, G.w, wl, wr, n);
 
-    /* 4. the cloud through the FX (+-1 scale): the delay, then the reverb */
+    /* 4. the cloud through the FX (+-1 scale): DRIVE, the delay, CHORUS (from the delay's line), the reverb */
     for (i = 0; i < n; i++) {
         float wlf = (float)wl[i], wrf = (float)wr[i];
         G.fb[i] = (wlf + wrf) * (0.5f * WET_GAIN);      /* (FEEDBACK takes the cloud before its FX) */
         cl_l[i] = wlf * (WET_GAIN / 32768.0f);
         cl_r[i] = wrf * (WET_GAIN / 32768.0f);
     }
+    fx_drive(&FX, cl_l, cl_r, n, clamp01(p->drive), p->drv_type, clamp01(p->drv_tone), clamp01(p->drv_mix));
     if (X.ec_on) {
-        float dt = clamp01(p->dly_time);              /* 10 ms .. 0.74 s (the line's), exponential */
-        ec_process(&EC, cl_l, cl_r, n, 0.01f * size_curve(dt) * (74.0f / 72.5f), clamp01(p->dly_fdbk),
-                   clamp01(p->dly_tone), clamp01(p->dly_mix));
+        float dt = clamp01(p->dly_time), dm = clamp01(p->dly_mix);   /* 10 ms .. 0.74 s (the line's), exponential */
+        float fb = clamp01(p->dly_fdbk) * (dm * 8.0f < 1.0f ? dm * 8.0f : 1.0f);   /* (LEVEL 0: no repeats going
+                                                       * round unheard, for CHORUS reads the line) */
+        ec_process(&EC, cl_l, cl_r, n, 0.01f * size_curve(dt) * (74.0f / 72.5f), fb, clamp01(p->dly_tone), dm);
+        fx_chorus(&FX, &EC, cl_l, cl_r, n, clamp01(p->ch_rate), clamp01(p->ch_depth), clamp01(p->ch_mix));
     }
     if (X.rv_on) {                                    /* Clouds' settings (GranularProcessor::Process), DECAY and
                                                        * DAMP ours: time 0.35 .. 0.98, the loop's low-pass 0.97 .. 0.6 */

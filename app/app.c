@@ -12,9 +12,9 @@
  *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, MOTION, FX, GLOBAL);
  *               MOTION's MODE MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between
  *               them) or a FWD / REV playhead (SPEED its sweep; flock.c)
- *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, GLOBAL (GAIN: the input's, FDBK, MIX,
- *               QUAL), FX (FX again: its DELAY row, and back)
- *   ALGO        the page's rows (FLOCK: SPECIES; FX: REVERB, DELAY)
+ *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION (LFO again: its LFO row), GLOBAL (GAIN: the
+ *               input's, FDBK, MIX, QUAL), FX (FX again: its next row)
+ *   ALGO        the page's rows (FLOCK: SPECIES; MOTION: LFO; FX: REVERB, DELAY, DRIVE, CHORUS)
  *   PRESET      the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
@@ -32,7 +32,7 @@
  *               loads it, OCT- deletes it (REC confirms), REC names it and saves there (the keys type A..Z, the top
  *               key a space; K1 the letter, K2 the cursor, OCT+ erases; REC saves, SAVE cancels); SAVE or HOME back.
  *               The sound and options are kept by themselves
- *   MIDI        notes as the keys; CC 20..47 the parameters in page order, 48 SPECIES; CC 64 (sustain)
+ *   MIDI        notes as the keys; CC 20..59 the parameters in enum order (48 SPECIES, 49.. DRIVE, CHORUS, LFO); CC 64 (sustain)
  *               FREEZE; program change 0..9 the factory presets, 10..25 the user ones
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
@@ -49,11 +49,13 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 /* the parameters, in page order (MIDI CC 20.. follow it) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
        P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_GAIN, P_FDBK,
-       P_MIX, P_QUAL, P_SPECIES, NP };
+       P_MIX, P_QUAL, P_SPECIES, P_DRIVE, P_DRTYPE, P_DRTONE, P_DRMIX, P_CHRATE, P_CHDEPTH, P_CHMIX, P_LRATE, P_LDEPTH,
+       P_LSHAPE, P_LDEST, NP };
 /* older saves' parameters: MRM8, MRM9 and the user bank MRP1 had 27, before GLOBAL, in this order (FROM_9: each one's
- * place now); MRMA and MRP2 had 28, as now but SPECIES */
+ * place now); MRMA and MRP2 had 28, as now to QUAL; MRMB and MRP3 29, to SPECIES */
 #define NP_9 27u
 #define NP_A 28u
+#define NP_B 29u
 static const uint8_t FROM_9[NP_9] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH,
                                      P_SWIRL, P_SPREAD, P_SCATTER, P_MODE, P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX,
                                      P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX};
@@ -69,36 +71,58 @@ static const struct {
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
     {"GAIN", 127, 64}, {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"SPECIES", GR_SPECIES - 1u, 0},
+    {"DRIVE", 127, 50}, {"TYPE", 3, 0}, {"TONE", 127, 90}, {"LEVEL", 127, 0},
+    {"RATE", 127, 64}, {"DEPTH", 127, 64}, {"MIX", 127, 0},
+    {"RATE", 127, 50}, {"DEPTH", 127, 0}, {"SHAPE", 5, 0}, {"DEST", 30, 0},
 };
+static const char *const DRTYPE_NAME[4] = {"SOFT", "HARD", "FOLD", "BITS"};
+/* the LFO: its shapes, and what it can move (DEST: an index into LFO_DEST; the switches, the options, GAIN and its
+ * own not among them) */
+static const char *const LSHAPE_NAME[6] = {"SINE", "TRI", "SAW", "SQUARE", "S+H", "DRIFT"};
+static const uint8_t LFO_DEST[31] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL,
+                                     P_SPREAD, P_SCATTER, P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY,
+                                     P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_FDBK, P_MIX, P_DRIVE, P_DRTONE,
+                                     P_DRMIX, P_CHRATE, P_CHDEPTH, P_CHMIX};
+static const char *const LFO_DEST_NAME[31] = {"POS", "SIZE", "DENS", "PITCH", "FADE IN", "FADE OUT", "CURVE",
+                                              "GRAINS", "WIDTH", "SWIRL", "SPREAD", "SCATTER", "SPEED", "FORM",
+                                              "MORPH", "DETUNE", "REVERB", "DECAY", "DAMP", "DLY TIME", "REPEATS",
+                                              "DLY TONE", "DLY LVL", "FDBK", "MIX", "DRIVE", "DRV TONE", "DRV LVL",
+                                              "CH RATE", "CH DEPTH", "CH MIX"};
 static const char *const SPECIES_NAME[GR_SPECIES] = {"STARLING", "DUNLIN", "GOOSE", "PIGEON", "JACKDAW", "SWALLOW"};
 #define GAIN_DB(v) (((float)(v) - 64.0f) * 0.375f)   /* GAIN: -24 .. +23.6 dB, 0 dB at 64 */
 static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
 #define NONE 0xFFu                           /* an empty knob on a page */
 /* the pages (sections), each rows of four: SELECT or EDIT the page, ALGO the row in it */
 #define NPAGES 6u
-#define MAXROWS 2u
+#define MAXROWS 4u
 enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_FX, PG_GLOBAL };
 static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "FX", "GLOBAL"};
-static const uint8_t PAGE_ROWS[NPAGES] = {1, 1, 2, 1, 2, 1};
-static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {0}, {0, "SPECIES"}, {0}, {"REVERB", "DELAY"}, {0}};
+static const uint8_t PAGE_ROWS[NPAGES] = {1, 1, 2, 2, 4, 1};
+static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {0}, {0, "SPECIES"}, {0, "LFO"},
+                                                      {"REVERB", "DELAY", "DRIVE", "CHORUS"}, {0}};
 static const uint8_t PAGE[NPAGES][MAXROWS][4] = {{{P_POS, P_SIZE, P_DENS, P_PITCH}},
                                                  {{P_FIN, P_FOUT, P_CURVE, P_GRAINS}},
                                                  {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
                                                   {P_SPECIES, NONE, NONE, NONE}},
-                                                 {{P_MODE, P_SPEED, P_FORM, P_MORPH}},
+                                                 {{P_MODE, P_SPEED, P_FORM, P_MORPH},
+                                                  {P_LRATE, P_LDEPTH, P_LSHAPE, P_LDEST}},
                                                  {{P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
-                                                  {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}},
+                                                  {P_DTIME, P_DFDBK, P_DTONE, P_DMIX},
+                                                  {P_DRIVE, P_DRTYPE, P_DRTONE, P_DRMIX},
+                                                  {P_CHRATE, P_CHDEPTH, P_CHMIX, NONE}},
                                                  {{P_GAIN, P_FDBK, P_MIX, P_QUAL}}};
 static const uint8_t PAGE_FROM_9[7] = {PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_GLOBAL, PG_FX, PG_FX};   /* (MRM9's
                                                                                 * seven pages; DELAY: FX's 2nd row) */
 static uint8_t page_row;                     /* the row shown of the page (not kept: power-on, the first) */
 #define PAGE_P(i) (PAGE[set.page][page_row][i])
 
-#define SET_MAGIC 0x4D524D42u                /* "MRMB"; "MRMA" (no SPECIES), "MRM9" (before GLOBAL and GAIN) and "MRM8"
+#define SET_MAGIC 0x4D524D43u                /* "MRMC"; "MRMB" (no DRIVE, CHORUS, LFO), "MRMA" (no SPECIES), "MRM9"
+                                              * (before GLOBAL and GAIN) and "MRM8"
                                               * (no presets) load (settings_old), what they lack as new (MRM7: no
                                               * options; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no
                                               * FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
                                               * loads the defaults */
+#define SET_MAGIC_B 0x4D524D42u
 #define SET_MAGIC_A 0x4D524D41u
 #define SET_MAGIC_9 0x4D524D39u
 #define SET_MAGIC_8 0x4D524D38u
@@ -224,7 +248,9 @@ typedef struct {
     uint8_t used;
     uint8_t v[NP];
 } upreset_t;
-#define UBANK_MAGIC 0x4D525033u              /* "MRP3"; "MRP2" (no SPECIES) and "MRP1" (before GAIN: FROM_9) load */
+#define UBANK_MAGIC 0x4D525034u              /* "MRP4"; "MRP3" (to SPECIES), "MRP2" (no SPECIES) and "MRP1" (before
+                                              * GAIN: FROM_9) load */
+#define UBANK_MAGIC_3 0x4D525033u
 #define UBANK_MAGIC_2 0x4D525032u
 #define UBANK_MAGIC_1 0x4D525031u
 typedef struct {
@@ -273,6 +299,8 @@ static void bank_load(ubank_t *b)            /* the bank from the flash (none ye
         np = NP_9;
     else if (mg == UBANK_MAGIC_2)
         np = NP_A;
+    else if (mg == UBANK_MAGIC_3)
+        np = NP_B;
     if (!np || got != (int)(4u + NUSER * (NAME_LEN + 1u + np)))
         return;
     for (s = 0; s < NUSER; s++) {            /* (each preset's parameters to their places now; the new ones as new) */
@@ -341,15 +369,72 @@ static void name_of(uint32_t id, char *b)    /* a preset's name, terminated (tra
 static struct {
     float from[NP], k;                       /* k: how far (0..1, eased), this frame */
     uint8_t to[NP];
-    uint32_t t0, dur, act;                   /* act: the parameters gliding, a bit each */
+    uint32_t t0, dur;
+    uint64_t act;                            /* the parameters gliding, a bit each */
 } mo;                                        /* (in RAM: ~150 bytes) */
 
 static float vf(uint32_t p)                  /* a parameter now: gliding, or as set */
 {
-    return mo.act & (1u << p) ? mo.from[p] + ((float)mo.to[p] - mo.from[p]) * mo.k : (float)set.v[p];
+    return mo.act & (1ull << p) ? mo.from[p] + ((float)mo.to[p] - mo.from[p]) * mo.k : (float)set.v[p];
 }
 
-static float v01(uint32_t p) { return vf(p) / (float)PD[p].max; }
+/* the LFO (MOTION's second row): RATE 0.02 .. 10 Hz, DEPTH up to the whole range (+- half of it round the value),
+ * SHAPE, DEST: the parameter it moves. Run each frame (app_frame: lfo_tick); what the screen shows is the value set,
+ * what sounds is moved */
+static struct {
+    float ph, val;                           /* the phase (0..1), the output now (-1..1) */
+    float sh, from, to;                      /* S+H: the held value; DRIFT: from one random value to the next */
+    uint32_t rng;
+    uint8_t on;
+} lfo = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x2545F491u, 0};
+
+static float vmod(uint32_t p)                /* a parameter as it sounds: as set (or gliding), moved by the LFO */
+{
+    float v = vf(p);
+    if (lfo.on && LFO_DEST[set.v[P_LDEST] % 31u] == p) {
+        v += lfo.val * ((float)set.v[P_LDEPTH] / 127.0f) * (float)PD[p].max * 0.5f;
+        v = v < 0.0f ? 0.0f : v > (float)PD[p].max ? (float)PD[p].max : v;
+    }
+    return v;
+}
+
+static float v01(uint32_t p) { return vmod(p) / (float)PD[p].max; }
+
+static float lfo_rand(void)                  /* -1 .. 1 */
+{
+    lfo.rng ^= lfo.rng << 13;
+    lfo.rng ^= lfo.rng >> 17;
+    lfo.rng ^= lfo.rng << 5;
+    return (float)(lfo.rng >> 8) * (2.0f / 16777216.0f) - 1.0f;
+}
+
+static int lfo_tick(float dt)                /* 1: the sound's parameters need applying again */
+{
+    float hz = 0.02f * fm_exp2f((float)set.v[P_LRATE] / 127.0f * 8.9658f), ph = lfo.ph + hz * dt, x = 0.0f;
+    int was = lfo.on, wrapped = ph >= 1.0f;
+    lfo.on = set.v[P_LDEPTH] != 0;
+    if (wrapped) {
+        ph -= (float)(int32_t)ph;
+        lfo.sh = lfo_rand();
+        lfo.from = lfo.to;
+        lfo.to = lfo_rand();
+    }
+    lfo.ph = ph;
+    switch (set.v[P_LSHAPE]) {
+    case 0: x = fm_sinf(ph * 6.2831853f); break;
+    case 1: x = ph < 0.5f ? 4.0f * ph - 1.0f : 3.0f - 4.0f * ph; break;
+    case 2: x = 2.0f * ph - 1.0f; break;
+    case 3: x = ph < 0.5f ? 1.0f : -1.0f; break;
+    case 4: x = lfo.sh; break;
+    default: {                               /* DRIFT: eased from one random value to the next, a cycle each */
+        float e = ph * ph * (3.0f - 2.0f * ph);
+        x = lfo.from + (lfo.to - lfo.from) * e;
+        break;
+    }
+    }
+    lfo.val = x;
+    return lfo.on || was;
+}
 
 static void params_apply(void)
 {
@@ -369,7 +454,7 @@ static void params_apply(void)
     p.speed = v01(P_SPEED);
     p.scatter = v01(P_SCATTER);
     p.spread = v01(P_SPREAD);
-    p.pitch = vf(P_PITCH) - 48.0f;
+    p.pitch = vmod(P_PITCH) - 48.0f;
     p.feedback = v01(P_FDBK);
     p.mix = v01(P_MIX);
     p.gain = fm_exp2f(GAIN_DB(set.v[P_GAIN]) * (1.0f / 6.0206f));
@@ -382,11 +467,18 @@ static void params_apply(void)
     p.dly_fdbk = v01(P_DFDBK);
     p.dly_tone = v01(P_DTONE);
     p.dly_mix = v01(P_DMIX);
-    p.grains = (uint8_t)(vf(P_GRAINS) + 0.5f);
+    p.grains = (uint8_t)(vmod(P_GRAINS) + 0.5f);
     p.grains = p.grains ? p.grains : 1u;
     p.freeze = frozen;
     p.contain = set.contain;
     p.species = set.v[P_SPECIES];
+    p.drive = v01(P_DRIVE);
+    p.drv_type = set.v[P_DRTYPE];
+    p.drv_tone = v01(P_DRTONE);
+    p.drv_mix = v01(P_DRMIX);
+    p.ch_rate = v01(P_CHRATE);
+    p.ch_depth = v01(P_CHDEPTH);
+    p.ch_mix = v01(P_CHMIX);
     p.trigger = 0;
     notes_fill(&p);
     live = p;                                /* (the audio interrupt copies it whole each block) */
@@ -435,6 +527,8 @@ static int settings_old(const uint8_t *raw, int got)
         np = NP_9, nf = 11u;                 /* (to EDITED) */
     else if (mg == SET_MAGIC_A && (got == 44 || got == 48))
         np = NP_A, nf = got == 44 ? 11u : 12u;   /* (then COLOR) */
+    else if (mg == SET_MAGIC_B && got == 48)
+        np = NP_B, nf = 12u;
     else
         return 0;
     params_old(set.v, raw + 4u, np);
@@ -605,6 +699,21 @@ static void value_text(uint32_t p, char *b)
     case P_SPECIES:
         text_cat(b, SPECIES_NAME[v < GR_SPECIES ? v : 0u]);
         break;
+    case P_DRTYPE:
+        text_cat(b, DRTYPE_NAME[v & 3u]);
+        break;
+    case P_LSHAPE:
+        text_cat(b, LSHAPE_NAME[v < 6u ? v : 0u]);
+        break;
+    case P_LDEST:
+        text_cat(b, LFO_DEST_NAME[v % 31u]);
+        break;
+    case P_LRATE:                            /* 0.02 .. 10 Hz */
+        num1_text(0.02f * fm_exp2f((float)v / 127.0f * 8.9658f), b, "Hz");
+        break;
+    case P_CHRATE:                           /* 0.05 .. 5 Hz, as fx.c */
+        num1_text(0.05f * fm_exp2f((float)v / 127.0f * 6.6439f), b, "Hz");
+        break;
     case P_GAIN: {                           /* dB, signed */
         float db = GAIN_DB(v);
         b[0] = db < -0.05f ? '-' : '+';
@@ -763,7 +872,7 @@ static int param_off(uint32_t p)
 /* a parameter changed by hand (a knob, MIDI): it leaves the glide, and the preset is edited */
 static void param_touched(uint32_t p)
 {
-    mo.act &= ~(1u << p);
+    mo.act &= ~(1ull << p);
     mark_dirty();
     if (!set.edited && set.preset != NO_PRESET && p != P_GAIN) {   /* (GAIN: no preset's) */
         set.edited = 1;
@@ -859,15 +968,17 @@ static int preset_values(uint32_t id, uint8_t *v)   /* 0: no such preset (an emp
 
 static void morph_to(const uint8_t *to)      /* to these values: at once (GLIDE 0), or gliding there */
 {
-    uint32_t i, act = 0;
+    uint32_t i;
+    uint64_t act = 0;
     for (i = 0; i < NP; i++) {
         float now = vf(i);
         mo.from[i] = now;
         mo.to[i] = to[i];
         if (i == P_GAIN)                     /* (the input's gain: the source's, no preset's) */
             continue;
-        if (i != P_MODE && i != P_QUAL && i != P_SPECIES && set.glide && now != (float)mo.to[i])
-            act |= 1u << i;                  /* (MODE, QUAL and SPECIES can only switch: at once) */
+        if (i != P_MODE && i != P_QUAL && i != P_SPECIES && i != P_DRTYPE && i != P_LSHAPE && i != P_LDEST &&
+            set.glide && now != (float)mo.to[i])
+            act |= 1ull << i;                /* (MODE, QUAL, SPECIES, TYPE, SHAPE, DEST can only switch: at once) */
         else
             set.v[i] = to[i];
     }
@@ -889,7 +1000,7 @@ static void morph_tick(void)                 /* each frame: the glide on (the va
     f = t >= mo.dur ? 1.0f : (float)t / (float)mo.dur;
     mo.k = f * f * (3.0f - 2.0f * f);        /* (eased in and out) */
     for (i = 0; i < NP; i++)
-        if (mo.act & (1u << i))
+        if (mo.act & (1ull << i))
             set.v[i] = (uint8_t)(vf(i) + 0.5f);
     if (f >= 1.0f)
         mo.act = 0;                          /* (there: set.v holds the preset's values) */
@@ -913,7 +1024,8 @@ static void preset_load(uint32_t id)
 
 /* SEQ: a random sound, every parameter anywhere in its range, glided to as a preset is; but GAIN (the source's) and
  * QUAL (a change clears the buffer) kept, and so that it stays a sound: DENS away from noon (no new grains), PITCH an
- * interval (to two octaves either way), MIX at least half wet, FDBK under 60 %, GRAINS 4 at least */
+ * interval (to two octaves either way), MIX at least half wet, FDBK under 60 %, GRAINS 4 at least, DRIVE's LEVEL and
+ * the LFO's DEPTH under about half */
 static uint32_t rnd_s = 0x9E3779B9u;
 static uint32_t rnd(uint32_t n)              /* 0 .. n-1 (xorshift32) */
 {
@@ -942,6 +1054,8 @@ static void randomize(void)
     v[P_MIX] = (uint8_t)(64u + rnd(64));
     v[P_FDBK] = (uint8_t)rnd(77);
     v[P_GRAINS] = (uint8_t)(4u + rnd(GR_MAX_GRAINS - 3u));
+    v[P_DRMIX] = (uint8_t)rnd(80);           /* (DRIVE, the LFO: some, never all) */
+    v[P_LDEPTH] = (uint8_t)rnd(60);
     morph_to(v);
     set.preset = PRE_RANDOM;
     set.edited = 0;
@@ -1228,7 +1342,7 @@ static void save_write(void)                 /* the sound now into the slot, nam
     for (i = 0; i < NAME_LEN; i++)
         u->name[i] = sv.name[i];
     for (i = 0; i < NP; i++)                 /* (gliding: where it is going) */
-        u->v[i] = mo.act & (1u << i) ? mo.to[i] : set.v[i];
+        u->v[i] = mo.act & (1ull << i) ? mo.to[i] : set.v[i];
     u->used = 1;
     if (plat_store_save(OBJ_PRESETS, &b, sizeof b) != 0) {
         app_say("SAVE", "FAILED");
@@ -1425,10 +1539,15 @@ static void input(void)
         case B_ENV: page_go(PG_ENV); break;  /* shortcuts */
         case B_SEL: page_go(PG_FLOCK); break;
         case B_GLO: page_go(PG_GLOBAL); break;
-        case B_LFO: page_go(PG_MOTION); break;
+        case B_LFO:
+            if (set.page == PG_MOTION)
+                row_go((page_row + 1u) % PAGE_ROWS[PG_MOTION]);   /* (LFO again: its LFO row, and back) */
+            else
+                page_go(PG_MOTION);
+            break;
         case B_FX:
             if (set.page == PG_FX)
-                row_go((page_row + 1u) % PAGE_ROWS[PG_FX]);   /* (FX again: DELAY, and back) */
+                row_go((page_row + 1u) % PAGE_ROWS[PG_FX]);   /* (FX again: its next row, round) */
             else
                 page_go(PG_FX);
             break;
@@ -2093,6 +2212,13 @@ void app_frame(void)
         ui.touched = now;
     }
     morph_tick();
+    {                                        /* the LFO: moved, the sound's parameters applied again */
+        static uint32_t lfo_at;
+        float dt = (float)(now - lfo_at) * 0.001f;
+        lfo_at = now;
+        if (lfo_tick(dt > 0.1f ? 0.1f : dt))
+            params_apply();
+    }
     if (set_dirty && !mo.act && now - dirty_at >= SAVE_IDLE_MS &&
         (!saved_at || (now | 1u) - saved_at >= SAVE_EVERY_MS)) {   /* (| 1 as saved_at) */
         saved_at = now | 1u;                 /* LAST: the sound and the options, kept a while after a change (and no

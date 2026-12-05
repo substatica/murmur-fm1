@@ -52,6 +52,13 @@ typedef struct {
     float dly_fdbk;   /* 0..1: .. its repeats (up to 0.95 round the loop) */
     float dly_tone;   /* 0..1: .. the loop's low-pass, dark .. open */
     float dly_mix;    /* 0..1: .. how much of the echoes is added */
+    float drive;      /* 0..1: DRIVE (fx.c), before the delay: how hard */
+    float drv_tone;   /* 0..1: .. its low-pass, dark .. open */
+    float drv_mix;    /* 0..1: .. driven against clean (0: off) */
+    float ch_rate;    /* 0..1: CHORUS (fx.c), after the delay: its sweep, 0.05 .. 5 Hz */
+    float ch_depth;   /* 0..1: .. how far it sweeps */
+    float ch_mix;     /* 0..1: .. how much (0: off) */
+    uint8_t drv_type; /* DRIVE's shaper: 0 SOFT, 1 HARD, 2 FOLD, 3 BITS */
     uint8_t freeze;   /* 1: the buffer stops recording; the grains play what it holds */
     uint8_t species;  /* the free flock's species (flock.c SPECIES): 0 STARLING, 1 DUNLIN, 2 GOOSE, 3 PIGEON, 4 JACKDAW,
                        * 5 SWALLOW */
