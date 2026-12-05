@@ -244,6 +244,7 @@ static struct {
     uint32_t home_at;                        /* HOME went down (plat_ms | 1), 0 up; and the hold done with */
     uint32_t touched;                        /* the last key, button or knob (plat_ms): the screen saver's clock */
     uint8_t saver;                           /* the screen saver showing */
+    uint8_t wake_clear;                      /* it was just woken: the screen to clear before the next frame */
     uint8_t home_held;
     gr_stats_t st;
 } ui;
@@ -686,7 +687,7 @@ static void saver_wake(void)
 {
     ui.saver = 0;
     ui.touched = plat_ms();
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.wake_clear = 1;                       /* (the next frame clears the screen: drawing is app_frame's) */
     ui.redraw = ui.redraw_params = 1;
 }
 
@@ -821,7 +822,6 @@ static void input(void)
     }
 }
 
-void app_input_only(void) { input(); }
 
 /* the header: the name and the input's state, or a message for a moment */
 static void draw_header(void)
@@ -1240,6 +1240,18 @@ void app_ui_init(void)
     ui.redraw = ui.redraw_params = 1;
 }
 
+/* the platform's input between frames (most of the time): the same as a frame's, the screen saver's and the intro's
+ * included, so a touch then wakes the saver (and does nothing else), and one in the intro only skips it */
+void app_input_only(void)
+{
+    if (intro.on)
+        return;                              /* (app_frame: any key or button ends it, and is swallowed) */
+    if (ui.saver)
+        saver_input();
+    else
+        input();
+}
+
 void app_frame(void)
 {
     static uint32_t frame, last_msg;
@@ -1262,6 +1274,10 @@ void app_frame(void)
         ui.redraw = ui.redraw_params = 1;
         ui.touched = now;
     }
+    if (ui.wake_clear) {
+        ui.wake_clear = 0;
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+    }
     if (ui.saver) {                          /* the screen saver: the birds alone, till a touch */
         saver_input();
         midi();
@@ -1270,6 +1286,8 @@ void app_frame(void)
             saver_draw();
         if (ui.saver)
             return;
+        ui.wake_clear = 0;                   /* (woken just now, in this frame) */
+        lcd_fill(0, 0, 240, 240, C_BLACK);
     } else if (!set.saver_off && now - ui.touched >= SAVER_MS) {
         ui.saver = 1;
         lcd_fill(0, 0, 240, 240, C_BLACK);
