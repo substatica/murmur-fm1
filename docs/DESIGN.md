@@ -66,7 +66,7 @@ Behaviour kept from upstream:
 | A preset's glide (from, to, timing) | ~220 B | RAM |
 | The LFO, DRIVE and CHORUS state | ~60 B | RAM |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,504 of 98,304. Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,712 of 98,304. Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
@@ -120,10 +120,13 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer.
 - **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here), or **FWD** / **REV**,
   plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
-  the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds ride it at small offsets, SWIRL now their
-  scatter round it (0 a tight playhead, up to half the window either side), their heights spread evenly for varied
-  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The birds riding it show
-  the playhead (no line is drawn).
+  the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds are a field of stars round it, SWIRL the
+  field's width (0 a tight playhead, up to the whole window either side): each star at a random place and pan, and at
+  its own speed, up to 0.7 of the playhead's faster or slower (and a drift of its own, so a slow sweep still moves),
+  so the field shifts against itself like flying through stars, never a grid moving as one. The fast ones are near
+  (drawn larger, their grains full), the slow ones far (smaller, dimmer, their grains down to 0.7). A star that
+  leaves the field comes back at its other edge as a new one: a new pan, speed and depth. Each grain still plays
+  forwards: only where grains start moves. The stars show the playhead (no line is drawn).
 - **SCATTER** (FLOCK K4): each grain's start drawn at random along the path, fresh for every grain, so no pattern
   repeats. FWD/REV: up to half the window either side of its bird along the travel, with a pan drawn toward a random
   one. A formation: a point along its own path near the bird's (up to half the path away: further along the coil,
@@ -131,8 +134,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   side of the bird. This is murmur's spray (Granulator II's and the GR-1's Spray, Beads' per-grain randomness): every
   grain is cut fresh from the live buffer when it starts, but without it each one starts exactly at its bird, and a
   bird moves little in a grain's time, so a bird's grains repeat nearly the same slice. It defaults to ±8 %; 0 is
-  each grain exactly at its bird. In FWD/REV the birds also wander round the playhead (random walks, SWIRL the range) instead of sitting
-  in a fixed line.
+  each grain exactly at its bird.
 - **MORPH**: the flock wanders between the formations and the free flock by itself. It picks any other state at
   random, glides straight there (eased in and out, not through the formations between, as FORM's knob does), holds
   it, then picks again. Turned up, the holds shorten from ~12 s to ~1 s and the glides from ~6 s to ~1 s (each hold

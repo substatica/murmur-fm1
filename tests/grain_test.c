@@ -507,8 +507,7 @@ static void test_motion(void)
             last = ph;
             n = gr_flock(a, GR_MAX_GRAINS);
             for (uint32_t b = 0; b < n; b++)
-                outside += a[b].pos < (uint16_t)(0.299 * 65535) || a[b].pos > (uint16_t)(0.701 * 65535) ||
-                           a[b].depth != 0;
+                outside += a[b].pos < (uint16_t)(0.299 * 65535) || a[b].pos > (uint16_t)(0.701 * 65535);
             if (i == 20u) {
                 for (uint32_t b = 1; b < n; b++)   /* tight: every bird at the playhead (within a few %) */
                     outside += abs((int)a[b].pos - (int)a[0].pos) > 3000 && abs((int)a[b].pos - (int)a[0].pos) < 20000;
@@ -522,6 +521,36 @@ static void test_motion(void)
     }
     CHECK(wraps >= 2u, "motion: the playhead never went round (%u)", wraps);
     CHECK(outside == 0u, "motion: %u birds off the playhead or the window", outside);
+    {                                         /* the whole window: a starfield, each star its own speed (parallax),
+                                               * not a grid moving as one */
+        gr_bird_t a0[GR_MAX_GRAINS];
+        double m = 0.0, v = 0.0;
+        uint32_t n0, b, near = 0, far = 0;
+        gr_defaults(&p);
+        p.position = 0.5f;
+        p.width = 1.0f;
+        p.swirl = 1.0f;
+        p.motion = 1;
+        p.speed = 0.5f;
+        p.density = 0.9f;
+        gr_init(ring, RING_LOG2, 91);
+        run(&p, 1.0, 1, 0.5, 0, &t);
+        n0 = gr_flock(a0, GR_MAX_GRAINS);
+        run(&p, 0.2, 1, 0.5, 0, &t);
+        n = gr_flock(a, GR_MAX_GRAINS);
+        for (b = 0; b < n0 && b < n; b++) {
+            double d = ((double)a[b].pos - (double)a0[b].pos) / 65535.0;
+            m += d;
+            v += d * d;
+            near += a[b].depth < -40;
+            far += a[b].depth > 40;
+        }
+        m /= (double)n;
+        v = sqrt(v / (double)n - m * m);
+        printf("  stars: moved %.3f +- %.3f of the window in 0.2 s; %u near, %u far\n", m, v, near, far);
+        CHECK(v > 0.01, "stars: all moving as one (+- %.4f)", v);
+        CHECK(near > 2u && far > 2u, "stars: no depth (%u near, %u far)", near, far);
+    }
     gr_defaults(&p);                          /* FLOCK again: no playhead */
     run(&p, 0.1, 1, 0.05, 0, &t);
     CHECK(gr_playhead() == -1, "FLOCK: a playhead");

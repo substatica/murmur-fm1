@@ -62,7 +62,9 @@ static struct {
     uint8_t contain;                              /* OPTIONS' BIRDS: 1 INSIDE (kept in the window), 0 FREE (may fly out) */
     uint8_t s0, s1;                               /* the formation's two shapes and their mix, as last targeted */
     float sm;
-    float off[FL_N], hgt[FL_N];                   /* FWD / REV: each bird's wandering offset round the playhead, height */
+    float off[FL_N], hgt[FL_N];                   /* GOOSE: each follower's lazy drift from its place in the V */
+    float st_o[FL_N], st_y[FL_N];                 /* FWD / REV: each star's place round the playhead (-1 .. 1), pan */
+    int8_t st_v[FL_N];                            /* .. its speed against the playhead (+-127: +-0.7; 0: to place) */
     float sweep_s;                                /* SPEED: one sweep of the window, seconds */
     float play_x;                                 /* the playhead, -1 (newest edge) .. +1 (oldest) */
     float strength;                               /* how far the birds are held to the formation (0 free .. 1) */
@@ -133,9 +135,9 @@ static void flock_init(uint32_t seed)
     F.scatter = 0.0f;
     F.s0 = F.s1 = 0;
     F.sm = 0.0f;
-    for (i = 0; i < FL_N; i++) {                  /* FWD / REV: offsets and heights to start from, then wandering */
-        F.off[i] = 0.0f;                          /* (each wanders round its home from there: fl_motion_step) */
-        F.hgt[i] = 0.0f;
+    for (i = 0; i < FL_N; i++) {
+        F.off[i] = F.hgt[i] = 0.0f;
+        F.st_v[i] = 0;                            /* (FWD / REV: each star placed at random when it's first needed) */
     }
     F.rot[0] = F.rot[1] = F.rot[2] = F.flow = 0.0f;
     F.ax = F.ay = 0.0f;
@@ -443,19 +445,30 @@ static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
         fl_point(s0, s1, m, (float)i, rot, t[i]);
 }
 
-/* MODE FWD / REV: plain scanning granular. A playhead sweeps the window, FORWARD from its oldest edge to its newest
- * (then round again), REVERSE the other way, one sweep in SPEED's seconds; the birds ride it, each at its own home
- * spread evenly across a range round it (SWIRL the range: 0 a tight playhead .. the whole window either side) and up
- * the stereo field, wandering round that home. Flat, full level: no formation. Each grain still plays forwards; only
- * where they start moves (and SCATTER, flock_next, throws each one further along the path, at random) */
+/* MODE FWD / REV: plain scanning granular, seen as flying through a field of stars. A playhead sweeps the window,
+ * FORWARD from its oldest edge to its newest (then round again), REVERSE the other way, one sweep in SPEED's seconds.
+ * The birds are stars round it (SWIRL the field's width: 0 a tight playhead .. the whole window either side), each at
+ * a random place and pan, each at its own speed: the near ones (drawn larger, a little louder) pass faster than the
+ * playhead, the far ones slower, so the field shifts against itself (parallax), never a grid moving as one. A star
+ * that leaves the field comes back at its other edge as a new one: a new pan, speed and depth. Each grain still
+ * plays forwards; only where they start moves (and SCATTER, flock_next, throws each one further along the path) */
 #define FL_FLOCK 0
 #define FL_FWD 1
 #define FL_REV 2
+static void fl_star(uint32_t i, float o)          /* star i, new, at o round the playhead */
+{
+    int32_t v = (int32_t)(fl_rand() * 254.0f);
+    F.st_o[i] = o;
+    F.st_y[i] = fl_rand() * 1.9f;
+    F.st_v[i] = (int8_t)(v == 0 ? 1 : v < -127 ? -127 : v > 127 ? 127 : v);
+}
+
 static void fl_motion_step(float swirl, float dt)
 {
     uint32_t i;
     float dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f), sc = 0.05f + 0.95f * swirl;
-    F.play_x += F.motion == FL_FWD ? -dx : dx;    /* (x: -1 newest .. +1 oldest; forward plays toward the newest) */
+    float dir = F.motion == FL_FWD ? -1.0f : 1.0f; /* (x: -1 newest .. +1 oldest; forward plays toward the newest) */
+    F.play_x += dir * dx;
     if (F.play_x < -1.0f)
         F.play_x += 2.0f;
     if (F.play_x > 1.0f)
@@ -463,25 +476,28 @@ static void fl_motion_step(float swirl, float dt)
     F.strength = 0.0f;
     for (i = 0; i < FL_N; i++) {
         bird_t *b = &F.b[i];
-        /* each bird has its own home, spread evenly across the range (-1 .. 1) and up the stereo field, and wanders
-         * round it (a random walk, held to +-0.35 of the range): spread across the whole range, never bunched */
-        float home = ((float)i / (float)(FL_N - 1) - 0.5f) * 2.0f;
-        float hy = (float)((i * 7u) % FL_N) / (float)(FL_N - 1) * 2.0f - 1.0f, x, o;
-        F.off[i] += fl_rand() * 4.0f * dt - F.off[i] * 0.5f * dt;
-        F.hgt[i] += fl_rand() * 4.0f * dt - F.hgt[i] * 0.5f * dt;
-        F.off[i] = F.off[i] < -0.35f ? -0.35f : F.off[i] > 0.35f ? 0.35f : F.off[i];
-        F.hgt[i] = F.hgt[i] < -0.35f ? -0.35f : F.hgt[i] > 0.35f ? 0.35f : F.hgt[i];
-        o = home + F.off[i];
-        o = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
-        x = F.play_x + o * sc;
+        float v, o, x;
+        if (F.st_v[i] == 0)
+            fl_star(i, fl_rand() * 2.0f);
+        /* its speed against the playhead's: up to 0.7 of it either way across the whole field (narrower, as SWIRL
+         * narrows it), and a drift of its own, so a slow sweep still moves */
+        v = (float)F.st_v[i] * (0.7f / 127.0f);
+        o = F.st_o[i] + dir * v * (dx + 0.08f * dt);
+        if (o > 1.0f)                             /* out of the field: a new star at its other edge */
+            fl_star(i, o - 2.0f);
+        else if (o < -1.0f)
+            fl_star(i, o + 2.0f);
+        else
+            F.st_o[i] = o;
+        F.st_y[i] += fl_rand() * 0.06f * dt;      /* (a faint shimmer up and down the stereo field) */
+        x = F.play_x + F.st_o[i] * sc;
         while (x > 1.0f)                          /* round the window, as the playhead */
             x -= 2.0f;
         while (x < -1.0f)
             x += 2.0f;
         b->x = x;
-        o = hy + F.hgt[i];
-        b->y = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
-        b->z = 0.0f;
+        b->y = F.st_y[i] < -1.0f ? -1.0f : F.st_y[i] > 1.0f ? 1.0f : F.st_y[i];
+        b->z = -(float)F.st_v[i] * (0.9f / 127.0f);   /* (depth: the fast ones near, -0.9, the slow ones far) */
         b->vx = b->vy = 0.0f;
     }
 }
@@ -850,6 +866,8 @@ static float flock_pos(const bird_t *b)
 static float flock_gain(const bird_t *b, uint32_t i)   /* (i: the bird's number; b may be a copy) */
 {
     float z = b->z < -1.0f ? -1.0f : b->z > 1.0f ? 1.0f : b->z, g = 1.0f - F.strength * 0.2f * (1.0f + z);
+    if (F.motion != FL_FLOCK)                     /* FWD / REV: a far star quieter (0.7), a near one full */
+        g = 0.85f - 0.15f * z;
     if (F.species == SP_DUNLIN && F.motion == FL_FLOCK) {   /* DUNLIN: dark (0.7) but for the flash of its turn */
         float t = F.sp_t - F.turn_t0 - (float)F.lag[i] * 0.01f, f = t < 0.0f ? 0.0f : 1.0f - t * 2.5f;
         g *= 0.7f + 0.3f * (f > 0.0f ? f : 0.0f) * (1.0f - F.strength) + 0.3f * F.strength;
