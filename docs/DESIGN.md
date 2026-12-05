@@ -176,8 +176,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | MIDI | notes as keys; CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
-waveform, oldest left and now right, the record head, the window shaded, the birds as dots, glowing softly while their grains
-sound: the glow follows the grains' envelopes, eased so quick grains swell rather than flicker), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
+waveform, oldest left and now right, the record head, the window shaded, the birds as dots, glowing while their grains
+sound: the glow rises with a grain's envelope and dies away over ~2 s, so quick grains swell rather than flicker), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
 transposition, octave, grains sounding, FROZEN/LIVE).
 
 ## 6. Testing

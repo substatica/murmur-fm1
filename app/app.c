@@ -731,7 +731,7 @@ static void draw_view(void)
     gr_bird_t b[GR_MAX_GRAINS];
     uint32_t x, i, nb, len = ui.st.ring_len, fill = ui.st.fill_q16;
     int32_t mid = VIEW_H / 2, cx, half;
-    float c = v01(P_POS) * (float)fill / 65536.0f, w = v01(P_WIDTH) * (float)fill / 65536.0f;
+    float decay, c = v01(P_POS) * (float)fill / 65536.0f, w = v01(P_WIDTH) * (float)fill / 65536.0f;
     cv_begin(240, VIEW_H, C_BLACK);
     cx = 239 - (int32_t)(c * 239.0f);
     half = (int32_t)(w * 239.0f * 0.5f);
@@ -750,6 +750,12 @@ static void draw_view(void)
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
     nb = gr_flock(b, GR_MAX_GRAINS);         /* (FWD / REV: the birds riding it show the playhead; no line drawn) */
+    {                                        /* the glow's decay this frame: e^(-dt / 0.5 s) */
+        static uint32_t last;
+        uint32_t now = plat_ms(), dt = last ? now - last : 33u;
+        last = now;
+        decay = fm_exp2f(-(float)(dt > 200u ? 200u : dt) * (1.4427f / 500.0f));
+    }
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
         uint8_t order[GR_MAX_GRAINS];
@@ -786,11 +792,11 @@ static void draw_view(void)
             uint32_t q = order[i];
             int32_t r = 1 + (127 - b[q].depth) / 100;   /* near birds bigger: radius 1 (far) .. 3 (near) */
             uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
-            /* singing: a glow that follows its grains' envelopes, eased (rising over ~5 frames, settling over ~12, so
-             * grains in quick succession blend into one swell, not a flicker), at most two thirds of the way to the
-             * highlight, and no change of size */
+            /* singing: a glow that rises with its grain's envelope (its attack, as it plays) and dies away slowly,
+             * gone in ~2 s (an exponential, 0.5 s time constant), so grains in quick succession blend into one
+             * swell, not a flicker; at most two thirds of the way to the highlight, and no change of size */
             float tgt = (float)b[q].level * (1.0f / 255.0f), *gw = &glow[q];
-            *gw += (tgt - *gw) * (tgt > *gw ? 0.2f : 0.08f);
+            *gw = tgt > *gw ? tgt : *gw * decay;
             cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1,
                     *gw > 0.01f ? mix565(rest, C_HI, (uint32_t)(*gw * 170.0f)) : rest);
         }
