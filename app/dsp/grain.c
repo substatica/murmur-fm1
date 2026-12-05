@@ -482,25 +482,6 @@ void gr_stats(gr_stats_t *s)
     s->fill_q16 = (uint32_t)(((uint64_t)G.filled << 16) / G.len);
 }
 
-uint32_t gr_grains(gr_bird_t *b, uint32_t max)
-{
-    uint32_t i, k = 0, w = G.w;
-    for (i = 0; i < CL_NG && k < max; i++) {
-        const cl_grain_t *g = &G.cl.g[i];
-        uint32_t back;
-        if (!g->on)
-            continue;
-        back = (w - (g->first + (g->ph >> 16))) & G.mask;   /* where it reads now, behind the head */
-        b[k].pos = (uint16_t)(CL_MULU(back, 65535u) >> (31u - __builtin_clz(G.len)));
-        b[k].pan = i < FL_N ? F.slot_pan[i] : 0;
-        b[k].depth = i < FL_N ? F.slot_depth[i] : 0;
-        b[k].level = (uint8_t)(((uint32_t)grain_env(g) * 255u) >> 15);
-        b[k].singing = 1;
-        k++;
-    }
-    return k;
-}
-
 uint32_t gr_grain_ages(uint16_t *age, uint32_t max)
 {
     uint32_t i, k = 0, w = G.w;

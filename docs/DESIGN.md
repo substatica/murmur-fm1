@@ -107,13 +107,14 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   all at SWIRL's pace (at SWIRL 0 it holds still, but still forms). Each bird is pulled to its place in about 25 ms,
   the boids' own forces giving way. The projection is what sounds: x where in the window the grain reads, y its
   pan, and **depth its level** (near 1.0, far 0.6), so a turning shape brings grains forward and back. FORM 0 is
-  the free flock exactly, flat and at full level. The view draws near grains bigger, far ones dimmer.
+  the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer, and joins the
+  curves' birds (torus, helix strands, knot, Lissajous) with faint lines.
 - **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here), or **FWD** / **REV**,
   plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
   the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds ride it at small offsets, SWIRL now their
   scatter round it (0 a tight playhead, up to half the window either side), their heights spread evenly for varied
-  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The grains
-  riding it show the playhead (no line is drawn).
+  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The birds riding it show
+  the playhead (no line is drawn).
 - **SCATTER** (FLOCK K4): each grain's start drawn at random along the path, fresh for every grain, so no pattern
   repeats. FWD/REV: up to half the window either side of its bird along the travel, with a pan drawn toward a random
   one. A formation: a point along its own path near the bird's (up to half the path away: further along the coil,
@@ -175,8 +176,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | MIDI | notes as keys; CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
-waveform, oldest left and now right, the record head, the window shaded, and only the sounding grains: each a dot
-where it reads, fading in and out with its envelope from the background; the resting birds are not drawn), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
+waveform, oldest left and now right, the record head, the window shaded, the birds as dots, glowing softly while their grains
+sound: the glow follows the grains' envelopes, eased so quick grains swell rather than flicker), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
 transposition, octave, grains sounding, FROZEN/LIVE).
 
 ## 6. Testing

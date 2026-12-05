@@ -57,8 +57,6 @@ static struct {
     float strength;                               /* how far the birds are held to the formation (0 free .. 1) */
     float rot[3], flow;                           /* the formation's three rotation angles, its flow along the curve */
     uint8_t of_slot[FL_N];                        /* the bird each grain slot was started from */
-    int16_t slot_pan[FL_N];                       /* and where the grain went (after SCATTER): its pan, -32767..32767 */
-    int8_t slot_depth[FL_N];                      /* and its depth, -127 near .. 127 far (gr_grains) */
 } F;
 
 static inline float fl_rand(void)                 /* -0.5 .. 0.5 */
@@ -507,9 +505,6 @@ static void flock_next(int32_t *pos, int32_t *pan, int32_t *gain, uint32_t slot)
     *pos = (int32_t)(flock_pos(b) * 65535.0f);
     *pan = (int32_t)(y * 32767.0f);
     *gain = (int32_t)(flock_gain(b) * 32768.0f);
-    if (slot < FL_N) {
+    if (slot < FL_N)
         F.of_slot[slot] = (uint8_t)i;
-        F.slot_pan[slot] = (int16_t)*pan;
-        F.slot_depth[slot] = (int8_t)((b->z < -1.0f ? -1.0f : b->z > 1.0f ? 1.0f : b->z) * 127.0f);
-    }
 }

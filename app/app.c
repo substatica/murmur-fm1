@@ -721,10 +721,11 @@ static uint16_t mix565(uint16_t a, uint16_t b, uint32_t t)
     return (uint16_t)(ar << 11 | ag << 5 | ab);
 }
 
-/* the murmuration: the buffer (oldest left, now right), the window the flock flies in, and the sounding grains, each
- * where it reads, fading in and out with its envelope (the resting birds are not drawn) */
+/* the murmuration: the buffer (oldest left, now right), the window the flock flies in, the birds (lit: a grain from
+ * it sounds now) */
 #define VIEW_Y 34
 #define VIEW_H 80
+static float glow[GR_MAX_GRAINS];            /* each bird's highlight, eased (draw_view) */
 static void draw_view(void)
 {
     gr_bird_t b[GR_MAX_GRAINS];
@@ -748,7 +749,7 @@ static void draw_view(void)
     }
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
-    nb = gr_grains(b, GR_MAX_GRAINS);        /* only the sounding grains, where each reads: no resting birds */
+    nb = gr_flock(b, GR_MAX_GRAINS);         /* (FWD / REV: the birds riding it show the playhead; no line drawn) */
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
         uint8_t order[GR_MAX_GRAINS];
@@ -761,20 +762,37 @@ static void draw_view(void)
             by[i] = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
             order[i] = (uint8_t)i;
         }
-        for (i = 1; i < nb; i++)              /* far to near: the near grains drawn over the far */
+        /* FORM: the curves' birds joined in order, faintly, so the shape reads as an object: TORUS, KNOT and LISSA
+         * round their loop, HELIX along each strand (every other bird); not the SPHERE's or the CUBE's points */
+        if (st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
+            uint32_t step = k == 2u ? 2u : 1u;
+            for (i = 0; i < nb; i++) {
+                j = i + step;
+                if (j >= nb) {
+                    if (k == 2u)
+                        continue;             /* (a helix's strands end) */
+                    j -= nb;
+                }
+                cv_line(bx[i], by[i], bx[j], by[j], C_LINE);
+            }
+        }
+        for (i = 1; i < nb; i++)              /* far to near: the near birds drawn over the far */
             for (j = i; j > 0 && b[order[j - 1]].depth < b[order[j]].depth; j--) {
                 uint8_t t = order[j];
                 order[j] = order[j - 1];
                 order[j - 1] = t;
             }
-        for (i = 0; i < nb; i++) {            /* each fades in and out with its envelope, from nothing (the
-                                               * background: the window's shade, or black); far ones smaller, fainter */
-            uint32_t q = order[i], lv = b[q].level;
-            int32_t r = 1 + (127 - b[q].depth) / 100;   /* radius 1 (far) .. 3 (near) */
-            if (b[q].depth > 40)
-                lv = lv * 3u / 5u;
-            if (lv)
-                cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1, mix565(bx[q] >= cx - half && bx[q] <= cx + half ? C_LINE : C_BLACK, C_HI, lv));
+        for (i = 0; i < nb; i++) {
+            uint32_t q = order[i];
+            int32_t r = 1 + (127 - b[q].depth) / 100;   /* near birds bigger: radius 1 (far) .. 3 (near) */
+            uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
+            /* singing: a glow that follows its grains' envelopes, eased (rising over ~5 frames, settling over ~12, so
+             * grains in quick succession blend into one swell, not a flicker), at most two thirds of the way to the
+             * highlight, and no change of size */
+            float tgt = (float)b[q].level * (1.0f / 255.0f), *gw = &glow[q];
+            *gw += (tgt - *gw) * (tgt > *gw ? 0.2f : 0.08f);
+            cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1,
+                    *gw > 0.01f ? mix565(rest, C_HI, (uint32_t)(*gw * 170.0f)) : rest);
         }
     }
     if (frozen)
