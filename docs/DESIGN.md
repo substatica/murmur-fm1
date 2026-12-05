@@ -66,7 +66,7 @@ Behaviour kept from upstream:
 | A preset's glide (from, to, timing) | ~220 B | RAM |
 | The LFO, DRIVE and CHORUS state | ~60 B | RAM |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,788 of 98,304. Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,820 of 98,304. Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
@@ -149,7 +149,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   murmuration, and every 4–10 s an agitation wave, a band of birds skittering side to side that sweeps across the
   flock (its grains flutter across the stereo field). **DUNLIN**: tight and fast, turning all at once every 1.5–3 s:
   one bird turns and the turn spreads from it through the flock in under half a second; each bird flashes (its grains
-  louder, from 0.7) as it turns. **GOOSE**: a loose V behind a leader (uneven spacing, each follower drifting lazily from its place, the arms opening and closing out of step; the V's heading trails the leader's by ~1.2 s and each bird eases to its place, the further back the slower, so a turn bends the arms round lazily, the last birds coming round about three times later than the first), the leader flying steadily in wide arcs (its turn rate held: never doubling back, so the V never flips over) and dropping back every 9–15 s: the front bird of one arm (each arm in turn) takes the point, that arm moves up a place and the old leader goes to its back, no bird changing sides; the
+  louder, from 0.7) as it turns. **GOOSE**: passes. A loose V (uneven spacing, each follower drifting lazily from its place, the arms opening and closing out of step) comes in from off the window on one side, flies straight across it on a gentle slant up or down the stereo field, and off the other side; a second or two after the last bird is out (silent then) it comes back the other way, as if it had turned round out of sight. FORWARD (toward the newest) then back, in turn, SWIRL their speed (a pass in ~10 s to 2 s). At each turn the lead passes on: the front bird of one arm (each arm in turn) takes the point, that arm moves up a place and the old leader goes to its back, no bird changing sides. GOOSE leaves the window whatever BIRDS says; the
   grains come down the V from its point, arm by arm, like wingbeats rippling down it (a strum). **PIGEON**: a fixed
   hierarchy, bird 0 leading, each other bird following the one above it (a binary tree), so a move echoes down the
   ranks. **JACKDAW**: mated pairs, each odd bird beside the even one before it: grains in twos, a little apart.

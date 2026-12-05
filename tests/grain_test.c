@@ -186,8 +186,8 @@ static void test_species(void)
     gr_bird_t a[GR_MAX_GRAINS];
     uint32_t sp, k, i, t = 0;
     for (sp = 0; sp < GR_SPECIES; sp++) {
-        uint32_t looks = 0, out = 0, bad = 0;
-        double rms, pair = 0.0, all = 0.0, smin = 9.0, smax = 0.0;
+        uint32_t looks = 0, out = 0, bad = 0, fwd = 0, back = 0;
+        double rms, pair = 0.0, all = 0.0, smin = 9.0, smax = 0.0, vx_last = 9.0;
         gr_defaults(&p);
         p.mix = 1.0f;
         p.width = 0.6f;
@@ -197,10 +197,22 @@ static void test_species(void)
         gr_init(ring, RING_LOG2, 7u + sp);
         run(&p, 3.2, 1, 0.5, 0, &t);
         for (k = 0; k < 120u; k++) {          /* 12 s, looked at every 0.1 s */
-            double mx = 0.0, my = 0.0, sd = 0.0;
+            double mx = 0.0, my = 0.0, sd = 0.0, vx = 0.0;
+            uint32_t nv = 0;
             rms = run(&p, 0.1, 1, 0.5, 0, &t);
             bad += !(rms == rms);
             gr_flock(a, GR_MAX_GRAINS);
+            for (i = 0; i < GR_MAX_GRAINS; i++)   /* (GOOSE: which way the birds in sight are going) */
+                if (!a[i].out) {
+                    vx += a[i].wx / 32767.0;
+                    nv++;
+                }
+            vx = nv >= 12u ? vx / nv : 9.0;
+            if (vx < 9.0 && vx_last < 9.0) {
+                fwd += vx < vx_last - 0.02;
+                back += vx > vx_last + 0.02;
+            }
+            vx_last = vx;
             for (i = 0; i < GR_MAX_GRAINS; i++) {
                 double x = a[i].wx / 32767.0, y = a[i].pan / 32767.0;
                 looks++;
@@ -225,7 +237,12 @@ static void test_species(void)
                out, looks, smin, smax, pair, all, rms);
         CHECK(bad == 0, "species %u: not finite", sp);
         CHECK(rms > 0.001, "species %u: silent (%f RMS)", sp, rms);
-        CHECK(out * 3u < looks, "species %u: out of sight %u of %u looks", sp, out, looks);
+        if (sp == 2u) {                       /* GOOSE: passes, out of the window between them, each way in turn */
+            printf("  GOOSE: %u looks flying forward, %u back%c", fwd, back, 10);
+            CHECK(out * 4u < looks * 3u, "GOOSE: out of sight %u of %u looks", out, looks);
+            CHECK(fwd > 5u && back > 5u, "GOOSE: not both ways (%u forward, %u back)", fwd, back);
+        } else
+            CHECK(out * 3u < looks, "species %u: out of sight %u of %u looks", sp, out, looks);
         if (sp == 4u)
             CHECK(pair < all * 0.5, "JACKDAW: mates %.3f apart, others %.3f", pair, all);
         if (sp == 5u)

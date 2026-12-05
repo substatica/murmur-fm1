@@ -79,6 +79,10 @@ static struct {
     float wave_x, wave_v;                         /* STARLING: the agitation wave's place across, and its speed (0: none) */
     float h0x, h0y, h1x, h1y, turn_t0;            /* DUNLIN: the heading before the turn and after it, and when */
     float vhx, vhy;                               /* GOOSE: the V's heading, lagging the leader's (~1.2 s) */
+    float g_u, g_wait, g_d, g_y0, g_y1;           /* GOOSE: the pass (the leader's way along it, the wait off the window
+                                                   * after it, its way: -1 FORWARD, toward the newest, +1 back; its
+                                                   * height in and out) */
+    uint8_t g_on;                                 /* .. 0: not flying passes yet (the next starts one, the V placed) */
     float roost_u, roost_a;                       /* SWALLOW: how far down the funnel (0..1, round), its turn */
     float vmax;                                   /* (this step's top speed) */
 } F;
@@ -150,7 +154,8 @@ static void flock_init(uint32_t seed)
     F.next = 0;
     F.tick = 0;
     F.species = 0;
-    F.leader = F.sp_n = 0;
+    F.leader = F.sp_n = F.g_on = 0;
+    F.g_d = F.g_u = F.g_wait = 0.0f;
     for (i = 0; i < FL_N; i++)
         F.slot[i] = F.at[i] = (uint8_t)i;
     F.sp_t = 0.0f;
@@ -518,8 +523,9 @@ static void fl_motion_step(float swirl, float dt)
  *             across the flock (as when a falcon is near), the grains in it fluttering across the stereo field
  *   DUNLIN    a tight, fast flock that turns all at once: one bird turns and the turn sweeps through the rest in
  *             well under a second; each bird flashes (its grains louder) as it turns
- *   GOOSE     a V behind a leader, the leader swapped now and then; the grains come down the V from its point,
- *             one arm then the other, as the wingbeats ripple down it: a strum
+ *   GOOSE     a V, flying passes: in from off the window, across, off the other side, and back the other way;
+ *             the grains come down the V from its point, one arm then the other, as the wingbeats ripple down
+ *             it: a strum
  *   PIGEON    a hierarchy: one leader, each other bird following the one above it, so every move echoes down the
  *             ranks a little later
  *   JACKDAW   pairs: each bird flies beside its mate, so the grains come in twos, a little apart
@@ -545,12 +551,76 @@ static void sp_unit(float *x, float *y)          /* to length 1 (or along x, if 
     *y /= l;
 }
 
+/* GOOSE flies passes: the V comes in from off the window on one side, flies straight across (a gentle slant up or
+ * down the stereo field) and off the other; when the last bird is out, a second or two later it comes back the other
+ * way, as if it had turned round out of sight. FORWARD (toward the newest) then back, in turn. The leader is on the
+ * pass's path; the others follow in the V (sp_target). From 1.25 outside the window to 2.05 past it: all of the V in
+ * at the start and out at the end */
+#define GOOSE_IN 1.25f
+#define GOOSE_LEN 3.3f
+static int sp_target(uint32_t i, float *tx, float *ty);
+static void goose_path(float u, float *x, float *y, float *hx, float *hy)
+{
+    float s = u / GOOSE_LEN, dy;
+    s = s < 0.0f ? 0.0f : s > 1.0f ? 1.0f : s;
+    *x = F.g_d * (u - GOOSE_IN);
+    *y = F.g_y0 + (F.g_y1 - F.g_y0) * s * s * (3.0f - 2.0f * s);
+    dy = (F.g_y1 - F.g_y0) * 6.0f * s * (1.0f - s) / GOOSE_LEN;
+    *hx = F.g_d;
+    *hy = dy;
+    sp_unit(hx, hy);
+}
+
+/* turned round, off the window: the other way now (the first pass FORWARD), a new height; the lead passed on (the
+ * front bird of one arm, each arm in turn, takes the point; that arm moves up a place, the old leader to its back:
+ * no bird changes sides); the V placed, all of it out of sight, flying */
+static void goose_turn(void)
+{
+    uint32_t s0 = 1u + (F.sp_n++ & 1u), last = s0, s1, i;
+    uint8_t old = F.at[0];
+    float x, y, hx, hy, sp = 0.25f + 0.5f * F.vmax;
+    if (F.g_on == 1u && F.g_d != 0.0f) {          /* (not the first pass) */
+        while (last + 2u < FL_N)
+            last += 2u;
+        for (s1 = s0; s1 <= last; s1 += 2u) {
+            uint32_t to = s1 == s0 ? 0u : s1 - 2u;
+            F.at[to] = F.at[s1];
+            F.slot[F.at[to]] = (uint8_t)to;
+        }
+        F.at[last] = old;
+        F.slot[old] = (uint8_t)last;
+        F.leader = F.at[0];
+    }
+    F.g_d = F.g_d < 0.0f ? 1.0f : -1.0f;          /* (0, before the first: FORWARD) */
+    F.g_u = 0.0f;
+    F.g_wait = 0.0f;
+    F.g_y0 = fl_rand() * 0.8f;                    /* (-0.4 .. 0.4) */
+    F.g_y1 = fl_rand() * 0.8f;
+    goose_path(0.0f, &x, &y, &hx, &hy);
+    F.vhx = hx;
+    F.vhy = hy;
+    F.b[F.leader].x = x;
+    F.b[F.leader].y = y;
+    for (i = 0; i < FL_N; i++) {
+        bird_t *b = &F.b[i];
+        float tx, ty;
+        if (i != F.leader && sp_target(i, &tx, &ty)) {
+            b->x = tx;
+            b->y = ty;
+        }
+        b->vx = hx * sp;
+        b->vy = hy * sp;
+    }
+}
+
 /* the species' events and clocks, once a step */
 static void sp_prep(float swirl, float dt)
 {
     float pace = 0.3f + swirl;                    /* (SWIRL: how often things happen, as how fast they fly) */
     uint32_t i;
     F.sp_t += dt;
+    if (F.species != SP_GOOSE)
+        F.g_on = 0;                               /* (GOOSE again later: a new pass, from off the window) */
     switch (F.species) {
     case SP_STARLING:
         if (F.wave_v != 0.0f) {                   /* a wave crossing: until it is past the far side */
@@ -592,23 +662,17 @@ static void sp_prep(float swirl, float dt)
         }
         break;
     case SP_GOOSE:
-        if (F.sp_t >= F.sp_next) {                /* the leader drops back: the front bird of one arm (each in
-                                                   * turn) takes the point, that arm moves up a place, the old leader
-                                                   * goes to its back; the other arm keeps its places (no bird
-                                                   * changes sides: the V never flips) */
-            uint32_t s0 = 1u + (F.sp_n++ & 1u), last = s0, s1;
-            uint8_t old = F.at[0];
-            while (last + 2u < FL_N)
-                last += 2u;
-            for (s1 = s0; s1 <= last; s1 += 2u) {
-                uint32_t to = s1 == s0 ? 0u : s1 - 2u;
-                F.at[to] = F.at[s1];
-                F.slot[F.at[to]] = (uint8_t)to;
-            }
-            F.at[last] = old;
-            F.slot[old] = (uint8_t)last;
-            F.leader = F.at[0];
-            F.sp_next = F.sp_t + (9.0f + 6.0f * fl_rand()) / pace;
+        if (!F.g_on) {                            /* (just turned GOOSE: a pass begins, off the window) */
+            F.g_on = 1;
+            goose_turn();
+        } else if (F.g_wait > 0.0f) {             /* off the window, turning round unseen: then back the other way */
+            F.g_wait -= dt;
+            if (F.g_wait <= 0.0f)
+                goose_turn();
+        } else {
+            F.g_u += (0.25f + 0.5f * F.vmax) * dt; /* (SWIRL: their speed, a pass in ~10 s .. 2 s) */
+            if (F.g_u >= GOOSE_LEN)
+                F.g_wait = (1.0f + fl_rand() + 0.5f) / (0.5f + 0.5f * pace);   /* (1 .. 2 s at noon) */
         }
         {                                         /* the V turns lazily after its leader: its heading eased toward
                                                    * the leader's over ~1.2 s, never swung round at once */
@@ -643,30 +707,15 @@ static void sp_prep(float swirl, float dt)
     }
 }
 
-/* GOOSE's leader: steady, turning in wide arcs (a turn rate held so its circle is ~0.5 of the window across), toward
- * the attractor and back from the edges: never doubling back, so the V never flips over */
-static void goose_lead(bird_t *b, float vmax, float dt)
+/* GOOSE's leader: on the pass's path (held at its end while the V turns round, out of sight) */
+static void goose_lead(bird_t *b, float dt)
 {
-    float sp = 0.6f * vmax, hx = b->vx, hy = b->vy, tx = F.ax * 0.6f - b->x, ty = F.ay * 0.6f - b->y;
-    float step = sp / 0.5f * dt, cr, dt2;
-    sp_unit(&hx, &hy);
-    if (b->x > 0.75f) tx -= (b->x - 0.75f) * 6.0f;   /* (the edges: turned back from 0.75 on, within sight) */
-    if (b->x < -0.75f) tx -= (b->x + 0.75f) * 6.0f;
-    if (b->y > 0.75f) ty -= (b->y - 0.75f) * 6.0f;
-    if (b->y < -0.75f) ty -= (b->y + 0.75f) * 6.0f;
-    sp_unit(&tx, &ty);
-    cr = hx * ty - hy * tx;                       /* which way to turn, and whether it's nearly there */
-    dt2 = hx * tx + hy * ty;
-    if (dt2 > 1.0f - 0.5f * step * step) {
-        hx = tx, hy = ty;
-    } else {
-        float c = 1.0f - 0.5f * step * step, s = cr >= 0.0f ? step : -step, nx = hx * c - hy * s;
-        hy = hx * s + hy * c;
-        hx = nx;
-        sp_unit(&hx, &hy);
-    }
+    float x, y, hx, hy, sp = 0.25f + 0.5f * F.vmax;
+    goose_path(F.g_u, &x, &y, &hx, &hy);
     b->vx = hx * sp;
     b->vy = hy * sp;
+    b->x = x - b->vx * dt;                        /* (the step after this adds the speed back) */
+    b->y = y - b->vy * dt;
 }
 
 /* a bird's own forces from its species (added to the boids' ones) */
@@ -810,6 +859,8 @@ static void flock_step(float swirl)
         bird_t *b = &F.b[i];
         float fx, fy, dx = b->x - F.ax, dy = b->y - F.ay, sp, nx = 0.0f, ny = 0.0f, nvx = 0.0f, nvy = 0.0f, nn = 0.0f;
         float sx = 0.0f, sy = 0.0f, lo = F.contain ? 0.7f : 0.85f, kw = F.contain ? 14.0f : 18.0f;
+        if (F.species == SP_GOOSE && F.strength < 0.5f)
+            kw = 0.0f;                            /* (GOOSE flies its passes off the window and back, whatever BIRDS) */
         for (j = 0; j < FL_N; j++) {              /* its neighbours: separation, and where they are and go */
             float qx, qy, d2;
             if (j == i)
@@ -873,7 +924,7 @@ static void flock_step(float swirl)
             b->vy *= 0.45f * vmax / sp;
         }
         if (F.species == SP_GOOSE && i == F.leader && F.strength < 0.5f)
-            goose_lead(b, vmax, dt);
+            goose_lead(b, dt);
         b->x += b->vx * dt;
         b->y += b->vy * dt;
         {                                         /* GOOSE, SWALLOW: drawn to its place in the V or the funnel */
@@ -899,7 +950,7 @@ static void flock_step(float swirl)
         {                                         /* the limit (FREE: far out, never reached in practice; INSIDE: the
                                                    * window): held there, sliding along it, its outward speed dropped
                                                    * (not turned round: no bounce) */
-            float lim = F.contain ? 1.0f : 1.8f;
+            float lim = F.species == SP_GOOSE && F.strength < 0.5f ? 2.8f : F.contain ? 1.0f : 1.8f;
             if (b->x > lim) b->x = lim, b->vx = b->vx > 0.0f ? 0.0f : b->vx;
             if (b->x < -lim) b->x = -lim, b->vx = b->vx < 0.0f ? 0.0f : b->vx;
             if (b->y > lim) b->y = lim, b->vy = b->vy > 0.0f ? 0.0f : b->vy;
@@ -979,7 +1030,7 @@ static void flock_next(int32_t *pos, int32_t *pan, int32_t *gain, uint32_t slot)
     y = b->y < -1.0f ? -1.0f : b->y > 1.0f ? 1.0f : b->y;
     *pos = (int32_t)(flock_pos(b) * 65535.0f);
     *pan = (int32_t)(y * 32767.0f);
-    *gain = (int32_t)(flock_gain(b, i) * 32768.0f);
+    *gain = fl_out(&F.b[i]) ? 0 : (int32_t)(flock_gain(b, i) * 32768.0f);   /* (all of them out: silent) */
     if (slot < FL_N)
         F.of_slot[slot] = (uint8_t)i;
 }
