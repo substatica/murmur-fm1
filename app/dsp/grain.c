@@ -460,6 +460,7 @@ uint32_t gr_flock(gr_bird_t *b, uint32_t max)
         float y = F.b[i].y < -1.0f ? -1.0f : F.b[i].y > 1.0f ? 1.0f : F.b[i].y;
         b[i].pos = (uint16_t)(flock_pos(&F.b[i]) * 65535.0f);
         b[i].pan = (int16_t)(y * 32767.0f);
+        b[i].wx = (int16_t)((F.b[i].x < -1.0f ? -1.0f : F.b[i].x > 1.0f ? 1.0f : F.b[i].x) * 32767.0f);
         b[i].depth = (int8_t)((F.b[i].z < -1.0f ? -1.0f : F.b[i].z > 1.0f ? 1.0f : F.b[i].z) * 127.0f);
         b[i].level = level[i];
         b[i].singing = level[i] != 0;
