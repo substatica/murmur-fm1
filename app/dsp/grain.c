@@ -157,6 +157,7 @@ void gr_defaults(gr_params_t *p)
     p->morph = 0.0f;
     p->motion = 0;
     p->speed = 0.5f;
+    p->scatter = 0.0f;
     p->size = 0.45f;
     p->pitch = 0.0f;
     p->density = 0.75f;
@@ -302,6 +303,7 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         F.form = clamp01(p->form);
         F.morph = clamp01(p->morph);
         F.motion = p->motion <= FL_REV ? p->motion : FL_FLOCK;
+        F.scatter = clamp01(p->scatter);
         F.sweep_s = 20.0f / size_curve(clamp01(p->speed) * 1.07511f);   /* 20 s / 100^speed: 20 s .. 0.2 s */
     }
     if (++F.tick >= FL_EVERY) {

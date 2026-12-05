@@ -329,6 +329,49 @@ static void test_motion(void)
     CHECK(gr_playhead() == -1, "FLOCK: a playhead");
 }
 
+/* SCATTER: FWD with a tight playhead, where the sounding grains read: a cluster at 0, spread along the window at 1 */
+static uint32_t grain_spread(float scatter, float form, uint8_t motion)
+{
+    gr_params_t p;
+    uint16_t age[GR_MAX_GRAINS];
+    uint32_t t = 0, k, i, n, spread_sum = 0, looks = 0;
+    gr_defaults(&p);
+    p.position = 0.5f;
+    p.width = 0.6f;
+    p.swirl = 0.0f;
+    p.motion = motion;
+    p.form = form;
+    p.speed = 0.0f;                           /* a slow sweep (20 s): the playhead hardly moves while we look */
+    p.scatter = scatter;
+    p.density = 1.0f;
+    p.size = 0.2f;                            /* short grains: their read point near where they started */
+    gr_init(ring, RING_LOG2, 79);
+    run(&p, 3.5, 1, 0.5, 0, &t);
+    for (k = 0; k < 20u; k++) {
+        uint32_t lo = 65535, hi = 0;
+        run(&p, 0.05, 1, 0.02, 0, &t);
+        n = gr_grain_ages(age, GR_MAX_GRAINS);
+        for (i = 0; i < n; i++) {
+            lo = age[i] < lo ? age[i] : lo;
+            hi = age[i] > hi ? age[i] : hi;
+        }
+        if (n >= 3u) {
+            spread_sum += hi - lo;
+            looks++;
+        }
+    }
+    return looks ? spread_sum / looks : 0u;
+}
+
+static void test_scatter(void)
+{
+    uint32_t tight = grain_spread(0.0f, 0.0f, 1), wide = grain_spread(1.0f, 0.0f, 1);
+    uint32_t f0 = grain_spread(0.0f, 0.3f, 0), f1 = grain_spread(1.0f, 0.3f, 0);
+    CHECK(tight < 4000u, "SCATTER 0, FWD: grains spread over %u/65535 of the buffer", tight);
+    CHECK(wide > 4u * tight && wide > 12000u, "SCATTER 1, FWD: grains spread only %u (tight %u)", wide, tight);
+    CHECK(f1 > 0u && f0 > 0u, "SCATTER on a formation: no grains (%u, %u)", f0, f1);
+}
+
 /* PITCH glides, and a grain already sounding glides with it: one long grain on a frozen 220 Hz sine, PITCH up an
  * octave a tenth of a second in; its zero crossings counted before, just after and late */
 static uint32_t crossings(const int32_t *lr, uint32_t a, uint32_t b)
@@ -640,6 +683,7 @@ int main(void)
     test_morph();
     test_glide();
     test_motion();
+    test_scatter();
     test_singing();
     test_quality();
     test_sound_from_the_start();

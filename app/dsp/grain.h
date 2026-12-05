@@ -24,6 +24,9 @@ typedef struct {
     uint8_t motion;   /* where the grains start: 0 FLOCK (the murmuration; FORM and MORPH apply), 1 FORWARD, 2 REVERSE (a
                        * playhead sweeping the window, SWIRL its scatter) */
     float speed;      /* 0..1: FORWARD / REVERSE, one sweep of the window: 20 s .. 0.2 s (exponential) */
+    float scatter;    /* 0..1: each grain's start drawn at random along the path, fresh every grain: FWD / REV up to
+                       * half the window round its bird (a random pan too), a formation up to half its path, the free
+                       * murmuration a nudge (flock.c flock_next) */
     float morph;      /* 0..1: 0 off (FORM rules); above, the flock wanders between the formations and the free
                        * flock by itself, at random: holds ~12 s .. ~1 s, glides ~6 s .. ~1 s (flock.c) */
     float size;       /* 0..1: grain length, 10 ms .. 0.73 s, exponential */

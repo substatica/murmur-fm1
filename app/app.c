@@ -18,7 +18,7 @@
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
- *   MIDI        notes as the keys; CC 20..45 the parameters in page order; CC 64 (sustain) FREEZE
+ *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -32,7 +32,7 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
-enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_MODE,
+enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
        P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE,
        P_DMIX, NP };
 static const struct {
@@ -41,7 +41,7 @@ static const struct {
 } PD[NP] = {
     {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
-    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"SCATTER", 127, 0},
     {"MODE", 2, 0}, {"SPEED", 127, 64}, {"FORM", 127, 0}, {"MORPH", 127, 0},
     {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
@@ -54,13 +54,13 @@ enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_OUT, PG_FX, PG_DELAY };
 static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "OUT", "FX", "DELAY"};
 static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
-                                        {P_WIDTH, P_SWIRL, P_SPREAD, NONE},
+                                        {P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
                                         {P_MODE, P_SPEED, P_FORM, P_MORPH},
                                         {P_FDBK, P_MIX, P_QUAL, NONE},
                                         {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                         {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D36u                /* "MRM6" (MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
+#define SET_MAGIC 0x4D524D37u                /* "MRM7" (MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
                                               * another magic (or a bad value)
                                               * loads the defaults */
 typedef struct {
@@ -98,6 +98,7 @@ static void params_apply(void)
     p.morph = v01(P_MORPH);
     p.motion = set.v[P_MODE];
     p.speed = v01(P_SPEED);
+    p.scatter = v01(P_SCATTER);
     p.spread = v01(P_SPREAD);
     p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
     p.feedback = v01(P_FDBK);
@@ -338,6 +339,22 @@ static void value_text(uint32_t p, char *b)
     case P_SPEED:                            /* FWD / REV: one sweep of the window, 20 s / 100^speed */
         num1_text(20.0f / fm_powf(100.0f, (float)v / 127.0f), b, "s");
         break;
+    case P_SCATTER: {                        /* how far a grain's start may be thrown (flock.c flock_next): FWD / REV
+                                              * and the free flock in seconds of the buffer either side; a formation
+                                              * as a share of its path either side */
+        float half = v01(P_WIDTH) * 2.972f * (float)(1u << set.v[P_QUAL]) * 0.5f, s = (float)v / 127.0f;
+        if (v == 0u)
+            text_cat(b, "OFF");
+        else if (!set.v[P_MODE] && set.v[P_FORM]) {
+            text_cat(b, "+-");
+            int_text((int32_t)(s * 50.0f + 0.5f), b + 2, 0);
+            text_cat(b, "%");
+        } else {
+            text_cat(b, "+-");
+            num1_text(s * half * (set.v[P_MODE] ? 1.0f : 0.5f), b + 2, "s");
+        }
+        break;
+    }
     case P_WIDTH:                            /* the window, in seconds of the buffer (its length at QUAL) */
         num1_text((float)v / 127.0f * 2.972f * (float)(1u << set.v[P_QUAL]), b, "s");
         break;
@@ -614,6 +631,12 @@ static void draw_view(void)
         int32_t ph = gr_playhead();          /* FWD / REV: the playhead */
         if (ph >= 0)
             cv_rect(239 - (int32_t)((uint32_t)ph * 239u / 65535u), 0, 1, VIEW_H, C_HI);
+    }
+    {                                        /* where the sounding grains read now: ticks along the foot */
+        uint16_t age[GR_MAX_GRAINS];
+        uint32_t k, na = gr_grain_ages(age, GR_MAX_GRAINS);
+        for (k = 0; k < na; k++)
+            cv_rect(239 - (int32_t)((uint32_t)age[k] * 239u / 65535u), VIEW_H - 5, 1, 5, C_HI);
     }
     nb = gr_flock(b, GR_MAX_GRAINS);
     {
