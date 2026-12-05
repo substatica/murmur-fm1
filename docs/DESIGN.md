@@ -121,7 +121,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 - **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here), or **FWD** / **REV**,
   plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
   the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds are a field of stars round it, SWIRL the
-  field's width (0 a tight playhead, up to the whole window either side): each star at a random place and pan, and at
+  field's width (0 a tight playhead; curved so it opens fast: half the window by 0.2, most of it at the default 0.4,
+  the whole window either side at 1): each star at a random place and pan, and at
   its own speed, up to 0.7 of the playhead's faster or slower (and a drift of its own, so a slow sweep still moves),
   so the field shifts against itself like flying through stars, never a grid moving as one. The fast ones are near
   (drawn larger, their grains full), the slow ones far (smaller, dimmer, their grains down to 0.7). A star that

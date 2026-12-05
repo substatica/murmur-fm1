@@ -447,7 +447,8 @@ static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
 
 /* MODE FWD / REV: plain scanning granular, seen as flying through a field of stars. A playhead sweeps the window,
  * FORWARD from its oldest edge to its newest (then round again), REVERSE the other way, one sweep in SPEED's seconds.
- * The birds are stars round it (SWIRL the field's width: 0 a tight playhead .. the whole window either side), each at
+ * The birds are stars round it (SWIRL the field's width, curved: 0 a tight playhead, wide from early on, .. the whole
+ * window either side), each at
  * a random place and pan, each at its own speed: the near ones (drawn larger, a little louder) pass faster than the
  * playhead, the far ones slower, so the field shifts against itself (parallax), never a grid moving as one. A star
  * that leaves the field comes back at its other edge as a new one: a new pan, speed and depth. Each grain still
@@ -466,7 +467,9 @@ static void fl_star(uint32_t i, float o)          /* star i, new, at o round the
 static void fl_motion_step(float swirl, float dt)
 {
     uint32_t i;
-    float dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f), sc = 0.05f + 0.95f * swirl;
+    float u = 1.0f - swirl, dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f);
+    float sc = 1.0f - 0.95f * u * u * u;          /* the field's width: 0.05 (SWIRL 0, a tight playhead), half the
+                                                   * window by 0.2, 0.8 at its default 0.4: spread, not bunched */
     float dir = F.motion == FL_FWD ? -1.0f : 1.0f; /* (x: -1 newest .. +1 oldest; forward plays toward the newest) */
     F.play_x += dir * dx;
     if (F.play_x < -1.0f)
