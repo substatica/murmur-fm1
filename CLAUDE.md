@@ -14,7 +14,7 @@ Design: docs/DESIGN.md. Sources and licences: docs/SOURCES.md.
 
 ## Rules
 
-- Power-on must always be USB device mode. Host mode is a runtime toggle (HOME) and is never persisted, so the
+- Power-on must always be USB device mode. Host mode is a runtime toggle (OPTIONS' INPUT) and is never persisted, so the
   FM-1 can always be reflashed.
 - License: GPL-3.0-only. Imported files keep their copyright and licence headers. Mark changes inside them with
   "(murmur)" and list them in the file's header. Never enable `ble`/`wifi` on JieLi's binary stacks (GPL conflict).

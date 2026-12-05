@@ -26,8 +26,8 @@ on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Playing it
 
-HOME switches the USB port to host mode for an interface (it always starts in device mode, so updates keep
-working); hold HOME for OPTIONS: INPUT, BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, MOTION, FX,
+HOME goes back to the GRAIN page; hold it for OPTIONS: INPUT (switches the USB port to host mode for an interface;
+it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, MOTION, FX,
 GLOBAL) and ALGO scrolls a page's rows (FX: REVERB, then DELAY); ENV, SEL (FLOCK), LFO (MOTION), GLO (GLOBAL) and FX
 jump to theirs. GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL. ENV is each grain's
 envelope: FADE IN, FADE OUT and CURVE. PRESET steps

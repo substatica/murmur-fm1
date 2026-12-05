@@ -47,7 +47,7 @@ murmur's code is `app/` (the template's layout: `fm1.toml`, `app.h`, `app.c`, pl
 
 Behaviour kept from upstream:
 
-- **Power-on is always USB device mode.** Host mode is HOME, at run time, and never saved, so the installer and
+- **Power-on is always USB device mode.** Host mode is OPTIONS' INPUT, at run time, and never saved, so the installer and
   updates always work. This is a hard invariant.
 - While host mode is on there is no USB connection to a computer.
 - The FM-1 does not power its USB port: the interface needs its own supply or a powered hub.
@@ -182,7 +182,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
 | SEQ | **RANDOM**: every parameter to a random value, glided to as a preset is (the header: RANDOM). GAIN and QUAL are kept (QUAL would clear the buffer); DENS stays away from noon (no new grains), PITCH is an interval (0, ±5, ±7, ±12, ±19, ±24), MIX at least half wet, FDBK under 60 %, GRAINS 4 at least |
-| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **SCALE** CHROM/MAJOR/MINOR/PENTA/MIN PENTA/4TH+5TH/5TH+OCT (the keys a step each through it), **PRESETS** FACTORY/FACT+USER/USER/USER+FACT (what the PRESET knob steps through, in that order), **GLIDE** OFF/0.5–10 s (a preset's values glide there, eased; OFF: at once), **RESTORE** ON/OFF (power-on as it was left, or as MURMUR), **MIDI CH** ALL/1–16. Six rows show at a time, scrolled |
+| HOME | tap: back to the GRAIN page (on OPTIONS: back; lit while they show). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (USB host mode, for an audio interface plugged into the FM-1; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **SCALE** CHROM/MAJOR/MINOR/PENTA/MIN PENTA/4TH+5TH/5TH+OCT (the keys a step each through it), **PRESETS** FACTORY/FACT+USER/USER/USER+FACT (what the PRESET knob steps through, in that order), **GLIDE** OFF/0.5–10 s (a preset's values glide there, eased; OFF: at once), **RESTORE** ON/OFF (power-on as it was left, or as MURMUR), **MIDI CH** ALL/1–16. Six rows show at a time, scrolled |
 | keys | held: grains stream at the key's pitch (C4 the sound's own), alongside the cloud; a chord plays each note (up to 6). OPTIONS' SCALE maps them |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | the **user presets**, listed (SAVE lit while they show): SELECT a slot (U01–U16), PLAY loads it, OCT− deletes it (REC confirms; anything else keeps it), REC names it and saves there. Naming: the keys type A–Z from F3 and a space on the top key, K1 turns the letter under the cursor through A–Z, 0–9 and `-+.!#&'/`, K2 moves the cursor, OCT+ erases the letter before it; REC saves (over one in use, as the screen warns), SAVE goes back to the list unsaved. SAVE or HOME leaves the list; a page's button goes to its page. The help shows each button as an orange tag before what it does |
@@ -221,7 +221,7 @@ Done: engine and tests; murmuration; app (controls, screen, settings, MIDI); hos
 Not yet done:
 
 1. **First firmware build**: `tools/build.sh` in WSL, or the CI workflow's manual run.
-2. **On hardware**: boot, the screen, then input from a computer (device mode), then from an interface (HOME).
+2. **On hardware**: boot, the screen, then input from a computer (device mode), then from an interface (OPTIONS' INPUT).
    Measure the audio interrupt's load at 16 and 24 grains; lower the GRAINS default if needed. KARMA measured
    overloads at 16 grains alongside its other engines, but murmur runs nothing else.
 3. Then: Clouds' diffuser and reverb (MIT) on the wet signal; reversed grains; scale-quantised pitch; grains

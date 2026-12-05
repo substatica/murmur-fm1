@@ -2,8 +2,8 @@
  * Copyright (C) 2026 murmur contributors */
 /* murmur: live granular murmurations for the M-VAVE FM-1.
  *
- * The sound comes in over USB: a class-compliant audio interface on the FM-1's port (HOME: host mode; the FM-1 gives
- * the port no power), or a computer playing into the FM-1 (device mode, the default). It is recorded into a 2.97 s
+ * The sound comes in over USB: a class-compliant audio interface on the FM-1's port (OPTIONS' INPUT: host mode; the FM-1
+ * gives the port no power), or a computer playing into the FM-1 (device mode, the default). It is recorded into a 2.97 s
  * buffer (5.9 s, 11.9 s at the lower qualities) and a flock of grains wheels through a window of it like a
  * murmuration (dsp/grain.c, dsp/flock.c).
  *
@@ -17,8 +17,8 @@
  *   ALGO        the page's rows (FX: REVERB, DELAY)  PRESET       the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
- *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
- *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (FREE: the flock may swoop out
+ *   HOME        the GRAIN page; held: OPTIONS (SELECT a row, any knob its value, HOME back): INPUT
+ *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept), BIRDS (FREE: the flock may swoop out
  *               of the window and back; INSIDE: kept in it), SAVER (ON: after 30 s untouched, the birds alone
  *               fill the screen; the next touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
@@ -1405,14 +1405,14 @@ static void input(void)
         default: break;
         }
     }
-    if (ui.home_at) {                        /* HOME: held, the options; let go before that, the USB host mode (or, on
-                                              * the options, back) */
+    if (ui.home_at) {                        /* HOME: held, the options; let go before that, home: the GRAIN page (or,
+                                              * on the options, back) */
         if (!(btn & (1u << B_HOME))) {
             if (!ui.home_held) {
                 if (opt.on)
                     opt_open(0);
                 else
-                    host_toggle();
+                    page_go(PG_GRAIN);
             }
             ui.home_at = 0;
         } else if (!ui.home_held && plat_ms() - ui.home_at >= HOME_HOLD_MS) {
@@ -1461,7 +1461,7 @@ static void input(void)
         static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_LFO, B_FX, B_GLO};   /* the page's
                                                                                                * shortcut, lit */
         uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
-        plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF || opt.on ? 1u << B_HOME : 0u) |
+        plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (opt.on ? 1u << B_HOME : 0u) |
                       (sv.on ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
                   keys_held);
     }
