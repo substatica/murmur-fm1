@@ -23,8 +23,8 @@
  *               BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the
  *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (after 30 s untouched, the whole screen: the
  *               FLOCK alone, WAVE+FLOCK over the window's waveform, or FULL, the view; OFF; a touch only wakes it), KEY SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
- *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
- *               USER+FACT), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
+ *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACTORY+USER, USER,
+ *               USER+FACTORY), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
  *               was left, LAST; OFF: as MURMUR), MIDI CH
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
  *               cloud at PITCH; OPTIONS' KEY SCALE maps the keys to a scale or to intervals
@@ -1141,7 +1141,7 @@ static void randomize(void)
 
 /* the presets the PRESET knob steps through, in order (OPTIONS' PRESETS): ids into l, the count back */
 enum { SCROLL_FACT, SCROLL_FACT_USER, SCROLL_USER, SCROLL_USER_FACT };
-static const char *const SCROLL_NAME[4] = {"FACTORY", "FACT+USER", "USER", "USER+FACT"};
+static const char *const SCROLL_NAME[4] = {"FACTORY", "FACTORY+USER", "USER", "USER+FACTORY"};
 static uint32_t preset_list(uint8_t *l)
 {
     uint32_t n = 0, i, pass;
