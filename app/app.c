@@ -46,6 +46,9 @@ static int16_t reverb_buf[GR_REVERB_LEN] PLAT_POOL;   /* 32 KiB */
 static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
+#define NONE 0xFFu                           /* an empty knob on a page */
+#define NLDEST 32u                           /* the LFO's DESTs: 31 parameters and GRAIN LVL */
+#define LD_LEVEL 31u
 /* the parameters, in page order (MIDI CC 20.. follow it) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
        P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_GAIN, P_FDBK,
@@ -73,25 +76,24 @@ static const struct {
     {"SPECIES", GR_SPECIES - 1u, 0},
     {"DRIVE", 127, 50}, {"TYPE", 3, 0}, {"TONE", 127, 90}, {"LEVEL", 127, 0},
     {"RATE", 127, 64}, {"DEPTH", 127, 64}, {"MIX", 127, 0},
-    {"RATE", 127, 50}, {"DEPTH", 127, 0}, {"SHAPE", 5, 0}, {"DEST", 30, 0},
+    {"RATE", 127, 50}, {"DEPTH", 127, 0}, {"SHAPE", 5, 0}, {"DEST", NLDEST - 1u, 0},
 };
 static const char *const DRTYPE_NAME[4] = {"SOFT", "HARD", "FOLD", "BITS"};
 /* the LFO: its shapes, and what it can move (DEST: an index into LFO_DEST; the switches, the options, GAIN and its
- * own not among them) */
+ * own not among them; GRAIN LVL, no knob's, the cloud's level: a tremolo) */
 static const char *const LSHAPE_NAME[6] = {"SINE", "TRI", "SAW", "SQUARE", "S+H", "DRIFT"};
-static const uint8_t LFO_DEST[31] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL,
+static const uint8_t LFO_DEST[NLDEST] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL,
                                      P_SPREAD, P_SCATTER, P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY,
                                      P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_FDBK, P_MIX, P_DRIVE, P_DRTONE,
-                                     P_DRMIX, P_CHRATE, P_CHDEPTH, P_CHMIX};
-static const char *const LFO_DEST_NAME[31] = {"POS", "SIZE", "DENS", "PITCH", "FADE IN", "FADE OUT", "CURVE",
+                                     P_DRMIX, P_CHRATE, P_CHDEPTH, P_CHMIX, NONE};
+static const char *const LFO_DEST_NAME[NLDEST] = {"POS", "SIZE", "DENS", "PITCH", "FADE IN", "FADE OUT", "CURVE",
                                               "GRAINS", "WIDTH", "SWIRL", "SPREAD", "SCATTER", "SPEED", "FORM",
                                               "MORPH", "DETUNE", "REVERB", "DECAY", "DAMP", "DLY TIME", "REPEATS",
                                               "DLY TONE", "DLY LVL", "FDBK", "MIX", "DRIVE", "DRV TONE", "DRV LVL",
-                                              "CH RATE", "CH DEPTH", "CH MIX"};
+                                              "CH RATE", "CH DEPTH", "CH MIX", "GRAIN LVL"};
 static const char *const SPECIES_NAME[GR_SPECIES] = {"STARLING", "DUNLIN", "GOOSE", "PIGEON", "JACKDAW", "SWALLOW"};
 #define GAIN_DB(v) (((float)(v) - 64.0f) * 0.375f)   /* GAIN: -24 .. +23.6 dB, 0 dB at 64 */
 static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
-#define NONE 0xFFu                           /* an empty knob on a page */
 /* the pages (sections), each rows of four: SELECT or EDIT the page, ALGO the row in it */
 #define NPAGES 6u
 #define MAXROWS 4u
@@ -391,7 +393,7 @@ static struct {
 static float vmod(uint32_t p)                /* a parameter as it sounds: as set (or gliding), moved by the LFO */
 {
     float v = vf(p);
-    if (lfo.on && LFO_DEST[set.v[P_LDEST] % 31u] == p) {
+    if (lfo.on && LFO_DEST[set.v[P_LDEST] % NLDEST] == p) {
         v += lfo.val * ((float)set.v[P_LDEPTH] / 127.0f) * (float)PD[p].max * 0.5f;
         v = v < 0.0f ? 0.0f : v > (float)PD[p].max ? (float)PD[p].max : v;
     }
@@ -458,6 +460,9 @@ static void params_apply(void)
     p.feedback = v01(P_FDBK);
     p.mix = v01(P_MIX);
     p.gain = fm_exp2f(GAIN_DB(set.v[P_GAIN]) * (1.0f / 6.0206f));
+    if (lfo.on && set.v[P_LDEST] % NLDEST == LD_LEVEL)   /* GRAIN LVL: full at the LFO's top, down by DEPTH at its
+                                                          * bottom (DEPTH all the way: to silence) */
+        p.level = 1.0f - (float)set.v[P_LDEPTH] / 127.0f * (0.5f - 0.5f * lfo.val);
     p.quality = set.v[P_QUAL];
     p.detune = v01(P_DETUNE);
     p.reverb = v01(P_REVERB);
@@ -706,7 +711,7 @@ static void value_text(uint32_t p, char *b)
         text_cat(b, LSHAPE_NAME[v < 6u ? v : 0u]);
         break;
     case P_LDEST:
-        text_cat(b, LFO_DEST_NAME[v % 31u]);
+        text_cat(b, LFO_DEST_NAME[v % NLDEST]);
         break;
     case P_LRATE:                            /* 0.02 .. 10 Hz */
         num1_text(0.02f * fm_exp2f((float)v / 127.0f * 8.9658f), b, "Hz");
@@ -1671,7 +1676,14 @@ static void draw_header(void)
         if (set.edited && set.preset != NO_PRESET)
             text_cat(nm, "*");                /* (changed since it was loaded) */
         cv_text(8, 6, &FONT_B, nm, C_WHITE);
-        cv_text(232 - text_w(&FONT_XS, src), 11, &FONT_XS, src,
+        {                                     /* where the knobs are: the page, and its row's name (FX DRIVE) */
+            const char *pn = PAGE_NAME[set.page], *rn = ROW_NAME[set.page][page_row];
+            int32_t w = text_w(&FONT_XS, pn) + (rn ? 5 + text_w(&FONT_XS, rn) : 0);
+            int32_t x = cv_text(232 - w, 4, &FONT_XS, pn, C_WHITE);
+            if (rn)
+                cv_text(x + 5, 4, &FONT_XS, rn, C_HI);
+        }
+        cv_text(232 - text_w(&FONT_XS, src), 18, &FONT_XS, src,
                 ui.drop_rate && src == rate ? C_WHITE : state == USBH_CONNECTED && ui.host_kind == 1 ? C_HI : C_GRAY);
     }
     cv_blit(0, 0);

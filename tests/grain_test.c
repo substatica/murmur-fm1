@@ -116,6 +116,35 @@ static void test_gain(void)
     CHECK(over == 0, "gain 16: %u samples past 24 bits", over);
 }
 
+/* the cloud's level (the LFO's GRAIN LVL): the wet scaled, slid there; 0 silent */
+static double wet_rms(float level)
+{
+    static int32_t in[512], out[512];
+    gr_params_t p;
+    uint32_t i, k;
+    double e = 0.0;
+    gr_defaults(&p);
+    p.mix = 1.0f;
+    p.level = level;
+    gr_init(ring, RING_LOG2, 1);
+    for (i = 0; i < 3u * SR; i += 256u) {
+        sine(in, i, 256);
+        gr_process(&p, in, out, 256);
+        if (i >= 2u * SR)
+            for (k = 0; k < 512u; k++)
+                e += (double)out[k] * (double)out[k];
+    }
+    return sqrt(e / (double)SR);
+}
+
+static void test_level(void)
+{
+    double full = wet_rms(1.0f), half = wet_rms(0.5f), none = wet_rms(0.0f);
+    printf("  level: rms full %.0f, half %.0f, none %.0f\n", full, half, none);
+    CHECK(full > 1000.0 && half > full * 0.4 && half < full * 0.6, "level 0.5: rms %.0f of %.0f", half, full);
+    CHECK(none < 1.0, "level 0: rms %.0f", none);
+}
+
 /* SPECIES: each flies, sounds, stays mostly in sight; JACKDAW in pairs; SWALLOW's funnel narrows and widens */
 static void test_species(void)
 {
@@ -893,6 +922,7 @@ int main(void)
     test_silence();
     test_dry();
     test_gain();
+    test_level();
     test_wet_and_freeze();
     test_no_grains_at_noon();
     test_deterministic();

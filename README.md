@@ -30,7 +30,7 @@ HOME goes back to the GRAIN page; hold it for OPTIONS: INPUT (switches the USB p
 it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, MOTION, FX,
 GLOBAL) and ALGO scrolls a page's rows (FLOCK: SPECIES; MOTION: the LFO; FX: REVERB, DELAY, DRIVE, CHORUS); ENV, SEL (FLOCK), LFO (MOTION), GLO (GLOBAL) and FX
 jump to theirs (FX and LFO again: the next row). DRIVE has four TYPEs (SOFT, HARD, FOLD, BITS) and a TONE; the LFO moves
-any parameter you pick (DEST) with one of six SHAPEs (SINE, TRI, SAW, SQUARE, S+H, DRIFT). SPECIES changes how the flock flies, after real birds: STARLING (murmuration with agitation
+any parameter you pick (DEST), the effects' too, or the grains' level (GRAIN LVL: a tremolo), with one of six SHAPEs (SINE, TRI, SAW, SQUARE, S+H, DRIFT). SPECIES changes how the flock flies, after real birds: STARLING (murmuration with agitation
 waves), DUNLIN (flash turns), GOOSE (a V, strummed), PIGEON (a leader followed down the ranks), JACKDAW (pairs) and
 SWALLOW (a funnel spiralling into the roost). GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL. ENV is each grain's
 envelope: FADE IN, FADE OUT and CURVE. PRESET steps

@@ -66,7 +66,7 @@ Behaviour kept from upstream:
 | A preset's glide (from, to, timing) | ~220 B | RAM |
 | The LFO, DRIVE and CHORUS state | ~60 B | RAM |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,472 of 98,304. Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,504 of 98,304. Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
@@ -175,7 +175,9 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
     the delay is. MIX adds it.
 - **LFO** (MOTION's second row; the app's, per frame): RATE 0.02–10 Hz, SHAPE SINE, TRI, SAW, SQUARE, S+H (a new
   random value each cycle) or DRIFT (glides between random values), DEPTH up to ± half the range round the knob's
-  value, DEST any of the sound's parameters (not the switches, GAIN or QUAL). The knob shows where it is set, the
+  value, DEST any of the sound's parameters (not the switches, GAIN or QUAL), or GRAIN LVL: the cloud's level before its FX
+  (`gr_params_t.level`, slid per sample so a SQUARE doesn't click), full at the LFO's top and down by DEPTH at its
+  bottom, a tremolo the reverb and echoes smooth over. The knob shows where it is set, the
   sound follows the LFO. Off at DEPTH 0.
 - **Feedback** follows Clouds: `in += fb × (SoftLimit(1.4 × fb × cloud + in) − in)`, with the cloud's low end cut
   first (20–120 Hz, rising with the amount, as KARMA does).
@@ -201,6 +203,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | --- | --- |
 | K1–K4 | the page's four parameters |
 | EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (rows: WIDTH, SWIRL, SPREAD, SCATTER; SPECIES), **MOTION** (rows: MODE, SPEED, FORM, MORPH; LFO — RATE, DEPTH, SHAPE, DEST), **FX** (rows: REVERB — DETUNE, REVERB, DECAY, DAMP; DELAY — TIME, REPEATS, TONE, LEVEL; DRIVE — DRIVE, TYPE, TONE, LEVEL; CHORUS — RATE, DEPTH, MIX), **GLOBAL** (GAIN, FDBK, MIX, QUAL) |
+| header | the preset's name (* once changed); on the right the page and its row (FX DRIVE), and the USB input |
 | ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION (again: its LFO row, and back), GLO → GLOBAL, FX → FX (again: its next row). The current page's shortcut is lit |
 | ALGO encoder | the page's rows of four, down and up (a page with more than one shows a mark a row down its right edge, this one lit). FLOCK and MOTION have two, FX four |
 | PRESET encoder | the next (or previous) preset, round: what it steps through is OPTIONS' PRESETS |

@@ -59,7 +59,7 @@ static struct {
     uint32_t seed;
     float fb[CHUNK];                    /* the last chunk's wet mono (16-bit scale): the feedback's source */
     float fb_lp;                        /* its low end */
-    float mix_s, fb_s, gain_s;          /* smoothed */
+    float mix_s, fb_s, gain_s, lvl_s;   /* smoothed */
     float pitch_s;                      /* the pitch as it glides (semitones) */
     float center_s, width_s;            /* POSITION and WIDTH as they glide */
     int8_t nt[GR_NOTES];                /* the held notes being streamed (NOTE_NONE: a free place) .. */
@@ -238,6 +238,7 @@ void gr_defaults(gr_params_t *p)
     p->feedback = 0.0f;
     p->mix = 0.6f;
     p->gain = 1.0f;
+    p->level = 1.0f;
     p->drive = 0.0f;
     p->drv_tone = 0.8f;
     p->drv_mix = 0.0f;
@@ -298,6 +299,7 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
     G.fb_lp = 0.0f;
     G.mix_s = G.gain_s = -1.0f;                   /* (taken from the first chunk's params) */
     G.fb_s = 0.0f;
+    G.lvl_s = 1.0f;
     G.in_peak = G.out_peak = 0;
     G.glide_set = 0;
     for (i = 0; i < GR_NOTES; i++)
@@ -451,12 +453,19 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         wl[i] = wr[i] = 0;
     cl_play(&G.cl, &c, G.ring, G.mask, G.w, wl, wr, n);
 
-    /* 4. the cloud through the FX (+-1 scale): DRIVE, the delay, CHORUS (from the delay's line), the reverb */
-    for (i = 0; i < n; i++) {
-        float wlf = (float)wl[i], wrf = (float)wr[i];
-        G.fb[i] = (wlf + wrf) * (0.5f * WET_GAIN);      /* (FEEDBACK takes the cloud before its FX) */
-        cl_l[i] = wlf * (WET_GAIN / 32768.0f);
-        cl_r[i] = wrf * (WET_GAIN / 32768.0f);
+    /* 4. the cloud at its level (slid per sample, ~3 ms: an LFO's square wave doesn't click), then through the FX
+     * (+-1 scale): DRIVE, the delay, CHORUS (from the delay's line), the reverb */
+    {
+        float lv = clamp01(p->level);
+        for (i = 0; i < n; i++) {
+            float wlf, wrf;
+            G.lvl_s += (lv - G.lvl_s) * 0.0075f;
+            wlf = (float)wl[i] * G.lvl_s;
+            wrf = (float)wr[i] * G.lvl_s;
+            G.fb[i] = (wlf + wrf) * (0.5f * WET_GAIN);  /* (FEEDBACK takes the cloud before its FX) */
+            cl_l[i] = wlf * (WET_GAIN / 32768.0f);
+            cl_r[i] = wrf * (WET_GAIN / 32768.0f);
+        }
     }
     fx_drive(&FX, cl_l, cl_r, n, clamp01(p->drive), p->drv_type, clamp01(p->drv_tone), clamp01(p->drv_mix));
     if (X.ec_on) {
