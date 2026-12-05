@@ -51,6 +51,7 @@ int main(int argc, char **argv)
         P(detune); P(reverb); P(decay); P(damp); P(dly_time); P(dly_fdbk); P(dly_tone); P(dly_mix);
         else if (!strcmp(argv[i], "quality")) p.quality = (uint8_t)v;
         else if (!strcmp(argv[i], "grains")) p.grains = (uint8_t)v;
+        else if (!strcmp(argv[i], "species")) p.species = (uint8_t)v;
         else if (!strcmp(argv[i], "seed")) seed = (uint32_t)v;
         else if (!strcmp(argv[i], "tail")) tail = (uint32_t)(v * 44100.0f);
         else if (!strcmp(argv[i], "freeze_at")) freeze_at = (uint32_t)(v * 44100.0f);

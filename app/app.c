@@ -775,7 +775,7 @@ static void param_step(uint32_t p, int32_t e)
 {
     int32_t step = e * ((e > 2 || e < -2) && PD[p].max > 24u ? 4 : 1);   /* a fast turn moves further */
     int32_t v = clamp((int32_t)set.v[p] + step, 0, PD[p].max);
-    char t[16];
+    char t[32];
     if (v == set.v[p])
         return;
     set.v[p] = (uint8_t)v;
@@ -1046,9 +1046,10 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept by themselves (LAST, with the sound) */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI, NOPT };
+enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI,
+       OPT_STATUS, NOPT };
 static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SCALE", "PRESETS", "GLIDE",
-                                            "RESTORE", "MIDI CH"};
+                                            "RESTORE", "MIDI CH", "STATUS"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -1061,6 +1062,19 @@ static void opt_text(uint32_t o, char *b)
     case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
     case OPT_SAVER: text_cat(b, set.saver_off ? "OFF" : "ON"); break;
     case OPT_COLOR: text_cat(b, PALETTES[set.accent % NPALETTES].name); break;
+    case OPT_STATUS: {                       /* (read only) the render's load, the dropouts and the flash erases that
+                                              * held the sound, since power-on: for chasing crackles */
+        char d[12];
+        int_text((int32_t)plat_cpu_pct(), d, 0);
+        text_cat(b, d);
+        text_cat(b, "%  XRUN ");
+        int_text((int32_t)plat_xruns(), d, 0);
+        text_cat(b, d);
+        text_cat(b, "  HELD ");
+        int_text((int32_t)plat_flash_held(), d, 0);
+        text_cat(b, d);
+        break;
+    }
     case OPT_SCALE: text_cat(b, SCALE_NAME[set.scale < NSCALES ? set.scale : 0]); break;
     case OPT_PRESETS: text_cat(b, SCROLL_NAME[set.scroll & 3u]); break;
     case OPT_GLIDE:
@@ -1089,8 +1103,9 @@ static void opt_open(int on)
 
 static void opt_step(int32_t e)              /* a knob on the options: the row's value */
 {
-    char t[16];
+    char t[32];
     switch (opt.row) {
+    case OPT_STATUS: return;                 /* (read only) */
     case OPT_INPUT:
         if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
             host_toggle();                   /* (it says what it does) */
@@ -1154,7 +1169,7 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
 static void opt_row(int32_t e)               /* SELECT on the options: the row, not round */
 {
     int32_t r = clamp((int32_t)opt.row + (e > 0 ? 1 : -1), 0, NOPT - 1);
-    char t[16];
+    char t[32];
     if (r == opt.row)
         return;
     opt.row = (uint8_t)r;
@@ -1666,7 +1681,7 @@ static float envelope_at(float x)
 static void draw_params(void)
 {
     uint32_t i, now = plat_ms();
-    char t[16];
+    char t[32];
     cv_begin(240, 80, C_BLACK);
     {                                        /* the pages' names, this one lit, spread evenly across by their widths */
         int32_t total = 0, x = 4, gap;
@@ -1721,7 +1736,7 @@ static void draw_options(void)
     static const int32_t Y[6] = {16, 38, 60, 82, 104, 126};
     static uint8_t top;
     uint32_t band, r;
-    char t[16];
+    char t[32];
     if (opt.row < top)
         top = opt.row;
     if (opt.row > top + 5u)

@@ -570,6 +570,13 @@ static void sp_prep(float swirl, float dt)
             F.leader = (uint8_t)((F.leader + 1u) % FL_N);
             F.sp_next = F.sp_t + (9.0f + 6.0f * fl_rand()) / pace;
         }
+        for (i = 0; i < FL_N; i++) {              /* each follower's lazy drift from its place: a slow random walk
+                                                   * (off: along the arm, hgt: out from it; FWD / REV's, unused here) */
+            F.off[i] += fl_rand() * 1.6f * dt - F.off[i] * 0.25f * dt;
+            F.hgt[i] += fl_rand() * 1.6f * dt - F.hgt[i] * 0.25f * dt;
+            F.off[i] = F.off[i] < -0.5f ? -0.5f : F.off[i] > 0.5f ? 0.5f : F.off[i];
+            F.hgt[i] = F.hgt[i] < -0.5f ? -0.5f : F.hgt[i] > 0.5f ? 0.5f : F.hgt[i];
+        }
         break;
     case SP_SWALLOW: {
         float r;
@@ -647,8 +654,14 @@ static int sp_target(uint32_t i, float *tx, float *ty)
         if (r == 0u)
             return 0;                             /* (the leader flies free) */
         sp_unit(&dx, &dy);
-        *tx = l->x - dx * k * 0.055f - dy * side * k * 0.045f;
-        *ty = l->y - dy * k * 0.055f + dx * side * k * 0.045f;
+        {                                         /* loose: uneven spacing, each bird drifting, the arms opening and
+                                                   * closing out of step (never a ruled V) */
+            float arm = 1.0f + 0.3f * fl_sin(F.sp_t * 0.23f + side * 1.3f);
+            float along = k * 0.065f * (1.0f + 0.35f * F.off[i]) + F.off[i] * 0.06f;
+            float out = side * k * 0.05f * arm + F.hgt[i] * 0.09f;
+            *tx = l->x - dx * along - dy * out;
+            *ty = l->y - dy * along + dx * out;
+        }
         return 1;
     }
     if (F.species == SP_SWALLOW) {
@@ -793,7 +806,7 @@ static void flock_step(float swirl)
         {                                         /* GOOSE, SWALLOW: drawn to its place in the V or the funnel */
             float tx, ty;
             if (F.strength < 0.999f && sp_target(i, &tx, &ty)) {
-                float ks = (F.species == SP_SWALLOW ? 0.08f : 0.05f) * (1.0f - F.strength);
+                float ks = (F.species == SP_SWALLOW ? 0.08f : 0.03f) * (1.0f - F.strength);   /* (GOOSE: lagging) */
                 b->x += (tx - b->x) * ks;
                 b->y += (ty - b->y) * ks;
             }
