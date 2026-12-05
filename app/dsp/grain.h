@@ -13,7 +13,8 @@
 #include <stdint.h>
 
 #define GR_MAX_GRAINS 24u          /* compiled-in maximum; gr_params.grains caps it at run time */
-#define GR_FORMS 11u               /* FORM's formations: SPHERE TORUS HELIX KNOT CUBE LISSA WAVE GYRO BLOOM VORTEX GALAXY */
+#define GR_FORMS 15u               /* FORM's formations: SPHERE TORUS HELIX KNOT CUBE LISSA WAVE GYRO BLOOM VORTEX GALAXY
+                                    * HYPER ICOSA MOBIUS HOPF */
 #define GR_QUALITIES 3u            /* buffer rate: full, 1/2, 1/4 (the length doubles each step) */
 
 typedef struct {
@@ -96,6 +97,9 @@ uint32_t gr_flock(gr_bird_t *b, uint32_t max);
 /* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. GR_FORMS - 1, and how
  * strongly it holds (0: the free flock .. 1) */
 uint32_t gr_form(float *strength);
+/* formation `form`'s edges, as pairs of birds (gr_flock's order) to join on the screen: the CUBE's, the HYPER cube's,
+ * the ICOSA's, GYRO's and HOPF's rings; 0 for the others (the screen joins those in order, or not at all) */
+uint32_t gr_form_edges(uint32_t form, uint8_t (*e)[2], uint32_t max);
 /* FORWARD / REVERSE: the playhead's place in the buffer, 0 = newest .. 65535 = oldest (as gr_bird_t.pos); -1 in FLOCK */
 int32_t gr_playhead(void);
 /* the ring's samples between ago_lo and ago_hi samples behind the head: min and max (for drawing the buffer) */

@@ -19,7 +19,10 @@
  * round a ring), HELIX (a double one), KNOT (a trefoil), CUBE, LISSAJOUS (a 3D Lissajous figure), WAVE (a sheet
  * with a ripple running across it), GYRO (three crossed rings, each spinning its own way), BLOOM (six petals,
  * cupping open and closed), VORTEX (a spinning funnel, faster at its narrow end), GALAXY (a two-armed spiral disc,
- * its arms winding and unwinding). The birds flow
+ * its arms winding and unwinding), HYPER (a tesseract turning through the fourth dimension, its inner and outer
+ * cubes trading places), ICOSA (a breathing icosahedron, a smaller one spinning inside it), MOBIUS (a Möbius strip,
+ * the birds running along its two edges and swapping through the twist), HOPF (three linked rings of the Hopf
+ * fibration, turning in 4D so they slide through one another). The birds flow
  * along the curves, the formation tumbles about three axes, and it is seen in perspective; SWIRL sets the speed of
  * all of it. The projection is what sounds: x where the grain reads, y its pan, and its depth z its level (near:
  * full, far: 0.6). At FORM 0 nothing of this applies: the free flock, flat, at full level, as before. */
@@ -36,7 +39,8 @@
 #define FL_NEAR_R2 0.36f                         /* neighbours: closer than sqrt of this (0.6: a third of the window) */
 #define FL_OUT 1.0f                              /* past this (x or y) a bird is out of the window: unseen, silent */
 
-#define FL_SHAPES GR_FORMS                       /* SPHERE TORUS HELIX KNOT CUBE LISSAJOUS WAVE GYRO BLOOM VORTEX GALAXY */
+#define FL_SHAPES GR_FORMS                       /* SPHERE .. GALAXY, HYPER ICOSA MOBIUS HOPF (fl_shape) */
+enum { FL_CUBE_S = 4, FL_GYRO_S = 7, FL_HYPER_S = 11, FL_ICOSA_S = 12, FL_MOBIUS_S = 13, FL_HOPF_S = 14 };
 
 typedef struct {
     float x, y, vx, vy;
@@ -230,7 +234,78 @@ static void fl_shape(uint32_t s, float fi, float flow, float *p)   /* fi: the pl
         p[2] = r * fl_sin(a);
         break;
     }
-    default: {                                    /* GALAXY: two arms (odd and even birds) out from the middle of a disc,
+    case 11: {                                    /* HYPER: a tesseract. Birds 0..15 its corners (+-1 by the bits of i),
+                                                   * 16..23 the middles of its 8 cubic cells; turned in the x-w and z-w
+                                                   * planes, then seen in perspective from the fourth dimension (near
+                                                   * in w: bigger), so the inner cube swells out to become the outer */
+        float v[4], a = flow * 0.5f, b = flow * 0.3f, ca = fl_cos(a), sa = fl_sin(a), cb = fl_cos(b), sb = fl_sin(b);
+        float x, w, z, d;
+        if (i < 16u) {
+            uint32_t k;
+            for (k = 0; k < 4u; k++)
+                v[k] = i & (1u << k) ? 1.0f : -1.0f;
+        } else {
+            uint32_t c = i - 16u;
+            v[0] = v[1] = v[2] = v[3] = 0.0f;
+            v[c >> 1] = c & 1u ? 1.0f : -1.0f;
+        }
+        x = v[0] * ca - v[3] * sa;                /* x-w */
+        w = v[0] * sa + v[3] * ca;
+        z = v[2] * cb - w * sb;                   /* z-w */
+        w = v[2] * sb + w * cb;
+        d = 1.9f / (3.2f - w);
+        p[0] = 0.52f * x * d;
+        p[1] = 0.52f * v[1] * d;
+        p[2] = 0.52f * z * d;
+        break;
+    }
+    case 12: {                                    /* ICOSA: birds 0..11 an icosahedron's corners (0, +-1, +-phi,
+                                                   * cycled), breathing out and in; 12..23 a small one inside, spinning
+                                                   * the other way */
+        uint32_t j = i % 12u, c = j >> 2;
+        float q[3], e0 = j & 1u ? -1.0f : 1.0f, e1 = j & 2u ? -1.6180340f : 1.6180340f;
+        q[c] = 0.0f;
+        q[(c + 1u) % 3u] = e0;
+        q[(c + 2u) % 3u] = e1;
+        if (i < 12u) {
+            float r = 0.42f * (1.0f + 0.18f * fl_sin(flow * 0.7f));   /* (1.902: the corners' radius) */
+            p[0] = q[0] * r;
+            p[1] = q[1] * r;
+            p[2] = q[2] * r;
+        } else {
+            float a = -flow * 0.8f, ca = fl_cos(a), sa = fl_sin(a), r = 0.16f;
+            p[0] = (q[0] * ca - q[2] * sa) * r;
+            p[1] = q[1] * r;
+            p[2] = (q[0] * sa + q[2] * ca) * r;
+        }
+        break;
+    }
+    case 13: {                                    /* MOBIUS: a strip with a half twist; even birds along one edge, odd
+                                                   * the other, running round it (a lap: each comes back on the other
+                                                   * edge, as on a Mobius strip) */
+        float side = i & 1u ? -0.28f : 0.28f, t = 6.2831853f * (fi - (float)(i & 1u)) / (float)FL_N + flow * 0.2f;
+        float h = 0.5f * t, rr = 0.58f + side * fl_cos(h);
+        p[0] = rr * fl_cos(t);
+        p[1] = rr * fl_sin(t);
+        p[2] = side * fl_sin(h);
+        break;
+    }
+    case 14: {                                    /* HOPF: three fibres of the Hopf fibration (circles on the 3-sphere,
+                                                   * each linked through the others), 8 birds running round each; the
+                                                   * 3-sphere turned in the y-w plane and seen from the fourth
+                                                   * dimension, so the rings swell, shrink and slide through each other */
+        static const float ETA[3] = {0.35f, 0.8f, 1.25f}, OFF[3] = {0.0f, 2.094395f, 4.188790f};
+        uint32_t k = i / 8u;
+        float t = 6.2831853f * (fi - (float)(k * 8u)) / 8.0f + flow * 0.5f, ce = fl_cos(ETA[k]), se = fl_sin(ETA[k]);
+        float x1 = ce * fl_cos(t + OFF[k]), x2 = ce * fl_sin(t + OFF[k]), x3 = se * fl_cos(t), x4 = se * fl_sin(t);
+        float a = flow * 0.4f, ca = fl_cos(a), sa = fl_sin(a), y = x2 * ca - x4 * sa, w = x2 * sa + x4 * ca;
+        float d = 0.95f / (1.6f - w);
+        p[0] = x1 * d;
+        p[1] = y * d;
+        p[2] = x3 * d;
+        break;
+    }
+    case 10: {                                    /* GALAXY: two arms (odd and even birds) out from the middle of a disc,
                                                    * turning, their winding breathing in and out */
         float v = (fi - (float)(i & 1u)) / (float)(FL_N - 2), r = 0.1f + 0.75f * v;
         float a = (3.5f + 1.5f * fl_sin(flow * 0.3f)) * v + (i & 1u ? 3.1415927f : 0.0f) + flow * 0.6f;
@@ -239,7 +314,54 @@ static void fl_shape(uint32_t s, float fi, float flow, float *p)   /* fi: the pl
         p[2] = 0.1f * fl_sin(2.0f * a) * (1.0f - v);
         break;
     }
+    default:
+        p[0] = p[1] = p[2] = 0.0f;
+        break;
     }
+}
+
+/* formation s's edges for the screen (gr_form_edges): pairs of birds. CUBE: its corners (0..7) one coordinate
+ * apart; HYPER: its corners (0..15) one bit apart (32); ICOSA: the outer corners (0..11) an edge apart (30); GYRO
+ * and HOPF: round each ring of 8 */
+static uint32_t fl_edges(uint32_t s, uint8_t (*e)[2], uint32_t max)
+{
+    uint32_t n = 0, i, j;
+    switch (s) {
+    case FL_CUBE_S:
+        for (i = 0; i < 8u; i++)
+            for (j = i + 1u; j < 8u && n < max; j++) {
+                uint32_t d = (FL_CUBE[i][0] != FL_CUBE[j][0]) + (FL_CUBE[i][1] != FL_CUBE[j][1]) +
+                             (FL_CUBE[i][2] != FL_CUBE[j][2]);
+                if (d == 1u)
+                    e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)j;
+            }
+        break;
+    case FL_HYPER_S:
+        for (i = 0; i < 16u; i++)
+            for (j = 0; j < 4u && n < max; j++)
+                if ((i ^ (1u << j)) > i)
+                    e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)(i ^ (1u << j));
+        break;
+    case FL_ICOSA_S:
+        for (i = 0; i < 12u; i++)
+            for (j = i + 1u; j < 12u && n < max; j++) {
+                float a[3], b[3], dx, dy, dz;
+                fl_shape(FL_ICOSA_S, (float)i, 0.0f, a);
+                fl_shape(FL_ICOSA_S, (float)j, 0.0f, b);
+                dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+                if (dx * dx + dy * dy + dz * dz < 0.8f)   /* (edge 2 x 0.42: 0.71 squared; the next nearest 1.92) */
+                    e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)j;
+            }
+        break;
+    case FL_GYRO_S:
+    case FL_HOPF_S:
+        for (i = 0; i < FL_N && n < max; i++)
+            e[n][0] = (uint8_t)i, e[n++][1] = (uint8_t)(i % 8u == 7u ? i - 7u : i + 1u);
+        break;
+    default:
+        break;
+    }
+    return n;
 }
 
 /* FORM 0..1 -> how strongly the birds keep to a formation, and which (0 .. FL_SHAPES-1, fractional: a morph) */

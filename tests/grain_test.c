@@ -263,6 +263,16 @@ static void test_form(void)
     for (i = 0, s = 0; i < n; i++)
         s += a[i].depth != 0;
     CHECK(s > n / 2u, "FORM at SWIRL 0: only %u birds took a depth", s);
+
+    {                                         /* the screen's edges: the cube 12, the tesseract 32, the icosahedron
+                                               * 30, GYRO's and HOPF's rings 24; none for SPHERE */
+        static const uint32_t FORM_EDGES[][2] = {{4, 12}, {11, 32}, {12, 30}, {7, 24}, {14, 24}, {0, 0}};
+        uint8_t e[64][2];
+        for (i = 0; i < 6u; i++) {
+            uint32_t ne = gr_form_edges(FORM_EDGES[i][0], e, 64u);
+            CHECK(ne == FORM_EDGES[i][1], "FORM %u: %u edges, not %u", FORM_EDGES[i][0], ne, FORM_EDGES[i][1]);
+        }
+    }
 }
 
 /* MORPH: the flock wanders between the formations by itself */

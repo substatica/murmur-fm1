@@ -222,11 +222,12 @@ static void int_text(int32_t v, char *b, int plus)
 /* FORM as flock.c reads it (fl_form_map): how strongly the formation holds (0..1), and the nearest formation */
 #define NFORMS GR_FORMS
 static const char *const FORM_NAME[NFORMS] = {"SPHERE", "TORUS", "HELIX", "KNOT", "CUBE", "LISSA",
-                                              "WAVE", "GYRO", "BLOOM", "VORTEX", "GALAXY"};
-/* the view's faint lines along each formation: 0 none (points: SPHERE, CUBE, WAVE, GYRO), 1 bird to bird, 2 every
- * other bird (two strands: HELIX, GALAXY); OPEN: the ends not joined */
+                                              "WAVE", "GYRO", "BLOOM", "VORTEX", "GALAXY", "HYPER", "ICOSA",
+                                              "MOBIUS", "HOPF"};
+/* the view's faint lines along each formation: 0 none (SPHERE, WAVE; and those with edges: gr_form_edges), 1 bird
+ * to bird, 2 every other bird (two strands: HELIX, GALAXY, MOBIUS); OPEN: the ends not joined */
 #define OPEN 0x80u
-static const uint8_t FORM_LINE[NFORMS] = {0, 1, 2 | OPEN, 1, 0, 1, 0, 0, 1, 1 | OPEN, 2 | OPEN};
+static const uint8_t FORM_LINE[NFORMS] = {0, 1, 2 | OPEN, 1, 0, 1, 0, 0, 1, 1 | OPEN, 2 | OPEN, 0, 0, 2 | OPEN, 0};
 static uint32_t form_nearest(float *strength)
 {
     float f = v01(P_FORM), s = f <= 0.125f ? 0.0f : (f - 0.125f) / 0.875f * (float)(NFORMS - 1);
@@ -765,8 +766,16 @@ static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const
     uint8_t order[BIRDS_MAX];
     float st;
     uint32_t k = gr_form(&st), i, j;
+    const uint16_t edge = mix565(C_LINE, C_GRAY, 90);   /* (faint, but above the window's shade, C_LINE) */
     if (nb > BIRDS_MAX)
         nb = BIRDS_MAX;
+    if (lines && st > 0.5f && k < NFORMS) {  /* a formation's edges: the cube's, the hypercube's .. */
+        uint8_t ed[40][2];
+        uint32_t ne = gr_form_edges(k, ed, 40u);
+        for (i = 0; i < ne; i++)
+            if (ed[i][0] < nb && ed[i][1] < nb && !b[ed[i][0]].out && !b[ed[i][1]].out)
+                cv_line(bx[ed[i][0]], by[ed[i][0]], bx[ed[i][1]], by[ed[i][1]], edge);
+    }
     if (lines && st > 0.5f && k < NFORMS && (FORM_LINE[k] & 3u)) {
         uint32_t step = FORM_LINE[k] & 3u;
         for (i = 0; i < nb; i++) {
@@ -777,7 +786,7 @@ static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const
                 j -= nb;
             }
             if (!b[i].out && !b[j].out)
-                cv_line(bx[i], by[i], bx[j], by[j], C_LINE);
+                cv_line(bx[i], by[i], bx[j], by[j], edge);
         }
     }
     for (i = 0; i < nb; i++)
