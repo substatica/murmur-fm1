@@ -266,6 +266,62 @@ static void test_form(void)
 
 }
 
+/* held notes: grains stream at each note's pitch (DENS NONE: the notes alone), and stop when let go */
+static uint32_t note_crossings(gr_params_t *p, uint32_t *t)
+{
+    static int32_t in[512], out[512];
+    uint32_t i, k, c = 0;
+    int32_t last = 0;
+    for (i = 0; i < SR; i += 256u) {          /* a second */
+        sine(in, *t, 256u);
+        gr_process(p, in, out, 256u);
+        *t += 256u;
+        for (k = 0; k < 256u; k++) {
+            int32_t v = out[2u * k];
+            c += (v >= 0) != (last >= 0) && (v > 2000 || v < -2000 || last > 2000 || last < -2000);
+            if (v > 2000 || v < -2000)
+                last = v;
+        }
+    }
+    return c;
+}
+
+static void test_notes(void)
+{
+    gr_params_t p;
+    gr_stats_t st;
+    uint32_t t = 0, c0, c12;
+    gr_defaults(&p);
+    p.density = 0.5f;                         /* NONE: the cloud silent */
+    p.mix = 1.0f;                             /* (wet only) */
+    p.size = 0.6f;
+    p.swirl = 0.0f;
+    gr_init(ring, RING_LOG2, 81);
+    run(&p, 3.2, 1, 0.1, 0, &t);
+    gr_stats(&st);
+    CHECK(st.active == 0u, "notes: DENS NONE, no note, but %u grains", st.active);
+    p.nnotes = 1;
+    p.notes[0] = 0;
+    run(&p, 0.5, 1, 0.1, 0, &t);
+    gr_stats(&st);
+    CHECK(st.active >= 1u && st.active <= 4u, "notes: one held, %u grains (about two)", st.active);
+    c0 = note_crossings(&p, &t);
+    p.notes[0] = 12;                          /* an octave up: twice the crossings */
+    run(&p, 1.0, 1, 0.1, 0, &t);
+    c12 = note_crossings(&p, &t);
+    CHECK(c12 > c0 * 17u / 10u && c12 < c0 * 23u / 10u, "notes: +12 crosses %u times a second, 0 %u", c12, c0);
+    p.nnotes = 3;                             /* a chord: more grains */
+    p.notes[1] = 4;
+    p.notes[2] = 7;
+    run(&p, 1.0, 1, 0.1, 0, &t);
+    gr_stats(&st);
+    CHECK(st.active >= 3u, "notes: a chord of 3, only %u grains", st.active);
+    p.nnotes = 0;                             /* let go: they die away */
+    run(&p, 2.0, 1, 0.1, 0, &t);
+    gr_stats(&st);
+    CHECK(st.active == 0u, "notes: let go, still %u grains", st.active);
+}
+
 /* MORPH: the flock wanders between the formations by itself */
 static void test_morph(void)
 {
@@ -729,6 +785,7 @@ int main(void)
     test_glide();
     test_motion();
     test_scatter();
+    test_notes();
     test_singing();
     test_quality();
     test_sound_from_the_start();

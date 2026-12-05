@@ -135,7 +135,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   it, then picks again. Turned up, the holds shorten from ~12 s to ~1 s and the glides from ~6 s to ~1 s (each hold
   ±40 %). 0 is off (FORM rules). It runs whatever SWIRL is: SWIRL moves the shapes, MORPH changes them. The view
   names the formation it is in.
-- **Glides**: PITCH glides (~150 ms) from keys, MIDI and the knob, and the grains already sounding retune along it
+- **Glides**: PITCH glides (~150 ms) from the knob, and the grains already sounding retune along it
   (`CL_RETUNE`), each keeping its own DETUNE, never sped past the newest sample. POSITION and WIDTH glide ~60 ms.
   MIX, FEEDBACK, the reverb's amount and the delay's time glide too.
 - **FX on the cloud** (the wet signal, so MIX still sets dry against all of it; FEEDBACK takes the cloud before
@@ -151,7 +151,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   first (20–120 Hz, rising with the amount, as KARMA does).
 - **Output**: dry and wet crossfade (`1 − (1 − m)²` / `1 − m²`, both 3/4 at noon), then a limiter that is
   transparent below −2.5 dB, because grains reading the same sound add up coherently.
-- **Pitch**: −48 … +48 semitones (PITCH knob + keys/MIDI), fractional, read at the grain's start.
+- **Pitch**: −48 … +48 semitones (PITCH knob, plus a held note's interval for its grains), fractional, read at the grain's start.
+- **Held notes** (keys, MIDI; up to 6): while one is held, grains stream at its pitch, one every half SIZE (about two of its own at once; the first at once), alongside the cloud at PITCH; the engine asks for each as a trigger and gives that grain the note's speed (`grain_ratio`). With DENS at NONE only the notes sound. **SCALE** (OPTIONS) maps the panel's keys a step each from C4 (the sound's own pitch) through CHROM, MAJOR, MINOR, PENTA, MIN PENTA, or the intervals 4TH+5TH and 5TH+OCT; MIDI notes snap down to it. The scales suit a sound on one key centre (a drone, a note); the intervals stay consonant with anything, a chord or a progression too, since a grain is the sound moved whole.
 
 ### Changes to the imported `cloud_dsp.c` (listed in its header)
 
@@ -175,16 +176,16 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | PRESET encoder | SWIRL, on any page |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
-| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **MIDI CH** ALL/1–16 (kept with SAVE) |
-| keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
+| HOME | tap: USB host mode on/off (an audio interface plugged into the FM-1). Hold: **OPTIONS** — SELECT a row, any knob its value, HOME (or a page's button) back: **INPUT** COMPUTER/INTERFACE (the host mode; never saved), **BIRDS** FREE/INSIDE (the free flock may swoop out past the window's edges, unseen and silent till it returns; or is kept inside, turning back before them), **SAVER** ON/OFF (after 30 s with no key, button or knob touched — MIDI does not count — the screen shows the birds alone, full screen; the next touch only wakes it), **SCALE** CHROM/MAJOR/MINOR/PENTA/MIN PENTA/4TH+5TH/5TH+OCT (the keys a step each through it), **MIDI CH** ALL/1–16 (kept with SAVE) |
+| keys | held: grains stream at the key's pitch (C4 the sound's own), alongside the cloud; a chord plays each note (up to 6). OPTIONS' SCALE maps them |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys; CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
+| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the window shaded, the birds as dots, glowing while their grains
 sound: lit white as a grain's envelope rises, fading back to grey over ~1 s, so quick grains swell rather than flicker), redrawn at about 30 fps; the page's four parameters; and a footer (input level, buffer length, key
-transposition, octave, grains sounding, FROZEN/LIVE).
+SCALE (lit while notes are held), octave, grains sounding, FROZEN/LIVE).
 
 ## 6. Testing
 

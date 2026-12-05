@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #define GR_MAX_GRAINS 24u          /* compiled-in maximum; gr_params.grains caps it at run time */
+#define GR_NOTES 6u                /* notes held at once (gr_params.notes) */
 #define GR_FORMS 15u               /* FORM's formations: SPHERE TORUS HELIX KNOT CUBE LISSA WAVE GYRO BLOOM VORTEX GALAXY
                                     * HYPER ICOSA MOBIUS HOPF */
 #define GR_QUALITIES 3u            /* buffer rate: full, 1/2, 1/4 (the length doubles each step) */
@@ -55,6 +56,10 @@ typedef struct {
     uint8_t quality;  /* 0..GR_QUALITIES-1: the buffer's rate, full / half / quarter */
     uint8_t grains;   /* grains at once at most, 1..GR_MAX_GRAINS (CPU) */
     uint8_t trigger;  /* 1: one grain now (cleared by the caller after a gr_process) */
+    uint8_t nnotes;   /* notes held (the keys, MIDI): while one is held, grains stream at its pitch, about two of its
+                       * own sounding at once (one each half SIZE), alongside the cloud at PITCH; a new note's first
+                       * grain starts at once */
+    int8_t notes[GR_NOTES];   /* .. each in semitones from PITCH (C4: 0) */
 } gr_params_t;
 
 typedef struct {

@@ -18,8 +18,10 @@
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
  *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (FREE: the flock may swoop out
  *               of the window and back; INSIDE: kept in it), SAVER (ON: after 30 s untouched, the birds alone
- *               fill the screen; the next touch only wakes it), MIDI CH
- *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
+ *               fill the screen; the next touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
+ *               MIN PENTA, 4TH+5TH, 5TH+OCT), MIDI CH
+ *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
+ *               cloud at PITCH; OPTIONS' SCALE maps the keys to a scale or to intervals
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
  *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
  *
@@ -75,8 +77,9 @@ typedef struct {
     uint8_t midi_ch;                         /* OPTIONS: MIDI in on channel 1..16, or 0: all */
     uint8_t saver_off;                       /* OPTIONS' SAVER: 0 ON (the default), 1 OFF. (It fills what was the
                                               * struct's padding, saved as 0: older settings load, the saver on) */
+    uint8_t scale;                           /* OPTIONS' SCALE: the keys' (SCALE_*); 0 CHROM */
 } settings_t;
-_Static_assert(sizeof(settings_t) == 36u, "settings_t: kept the size saved settings have");
+#define SET_SIZE_OLD 36u                     /* (settings saved before SCALE: they load, SCALE CHROM) */
 static settings_t set;
 static uint8_t set_dirty;
 
@@ -85,8 +88,47 @@ static gr_params_t live;
 static volatile uint32_t trig_req;           /* main loop: one more grain asked */
 static uint32_t trig_done;                   /* audio: the requests served */
 static volatile uint8_t frozen, panicked;
-static int32_t transpose;                    /* semitones from the keys / MIDI notes */
-static int32_t last_key = -1;                /* the key whose transposition holds (lit) */
+static uint32_t keys_held;                  /* the panel's keys held (a bit each) */
+static int8_t midi_held[GR_NOTES];           /* MIDI notes held (their numbers), .. */
+static uint8_t midi_nheld;                       /* .. how many */
+
+/* OPTIONS' SCALE: the keys step through it, a key a step (no dead keys, none doubled), C4 the sound's own pitch;
+ * MIDI notes snap down to it. Scales suit a sound on one key centre (a drone, a note); the intervals suit anything,
+ * a chord or a progression too, as a grain is the sound moved whole */
+#define NSCALES 7u
+static const char *const SCALE_NAME[NSCALES] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MIN PENTA", "4TH+5TH",
+                                                "5TH+OCT"};
+static const uint8_t SCALE_N[NSCALES] = {12, 7, 7, 5, 5, 3, 2};
+static const uint8_t SCALE[NSCALES][12] = {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 2, 4, 5, 7, 9, 11},
+                                           {0, 2, 3, 5, 7, 8, 10}, {0, 2, 4, 7, 9}, {0, 3, 5, 7, 10}, {0, 5, 7},
+                                           {0, 7}};
+
+static int32_t scale_step(int32_t d)         /* the d-th step from C4 (either way), in semitones */
+{
+    int32_t n = SCALE_N[set.scale], o = d >= 0 ? d / n : -((n - 1 - d) / n);
+    return 12 * o + SCALE[set.scale][d - o * n];
+}
+
+static int32_t scale_snap(int32_t s)         /* semitones from C4, down to the scale */
+{
+    int32_t o = s >= 0 ? s / 12 : -((11 - s) / 12), r = s - 12 * o, i, best = 0;
+    for (i = 0; i < SCALE_N[set.scale]; i++)
+        if (SCALE[set.scale][i] <= r)
+            best = SCALE[set.scale][i];
+    return 12 * o + best;
+}
+
+/* the notes held, for the engine: the keys (by the scale, from C4 = key 7, and the octave) then MIDI's */
+static void notes_fill(gr_params_t *p)
+{
+    uint32_t k, n = 0, i;
+    for (k = 0; k < NKEYS && n < GR_NOTES; k++)
+        if (keys_held & (1u << k))
+            p->notes[n++] = (int8_t)clamp(scale_step((int32_t)k - 7) + 12 * set.octave, -48, 48);
+    for (i = 0; i < midi_nheld && n < GR_NOTES; i++)
+        p->notes[n++] = (int8_t)clamp(scale_snap((int32_t)midi_held[i] - 60), -48, 48);
+    p->nnotes = (uint8_t)n;
+}
 
 static float v01(uint32_t p) { return (float)set.v[p] / (float)PD[p].max; }
 
@@ -108,7 +150,7 @@ static void params_apply(void)
     p.speed = v01(P_SPEED);
     p.scatter = v01(P_SCATTER);
     p.spread = v01(P_SPREAD);
-    p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
+    p.pitch = (float)((int32_t)set.v[P_PITCH] - 48);
     p.feedback = v01(P_FDBK);
     p.mix = v01(P_MIX);
     p.quality = set.v[P_QUAL];
@@ -124,6 +166,7 @@ static void params_apply(void)
     p.freeze = frozen;
     p.contain = set.contain;
     p.trigger = 0;
+    notes_fill(&p);
     live = p;                                /* (the audio interrupt copies it whole each block) */
 }
 
@@ -138,14 +181,19 @@ static void settings_defaults(void)
     set.contain = 0;
     set.midi_ch = 0;
     set.saver_off = 0;
+    set.scale = 0;
 }
 
 static void settings_load(void)
 {
     uint32_t i;
-    int ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
+    int got, ok;
+    settings_defaults();                     /* (what an older, shorter save leaves out) */
+    got = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
+    ok = (got == (int)sizeof set || got == (int)SET_SIZE_OLD) && set.magic == SET_MAGIC &&
              set.octave >= -2 && set.octave <= 2 && set.page < NPAGES && set.contain <= 1u &&
-             set.midi_ch <= 16u && set.saver_off <= 1u;
+             set.midi_ch <= 16u && set.saver_off <= 1u &&
+             set.scale < NSCALES;
     for (i = 0; ok && i < NP; i++)
         ok = set.v[i] <= PD[i].max;
     if (!ok)
@@ -466,12 +514,18 @@ static void freeze_set(int on)
     app_say("FREEZE", frozen ? "ON" : "OFF");
 }
 
-static void transpose_to(int32_t note, int32_t key)
+static void midi_note(int32_t note, int on)  /* a MIDI note held or let go */
 {
-    transpose = clamp(note - 60, -48, 48);
-    last_key = key;
+    uint32_t i;
+    for (i = 0; i < midi_nheld && midi_held[i] != note; i++)
+        ;
+    if (on && i == midi_nheld && midi_nheld < GR_NOTES)
+        midi_held[midi_nheld++] = (int8_t)note;
+    else if (!on && i < midi_nheld)
+        midi_held[i] = midi_held[--midi_nheld];
+    else
+        return;
     params_apply();
-    trig_req++;
     ui.redraw = 1;
 }
 
@@ -505,8 +559,8 @@ static void midi(void)
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24 & 0x7Fu;
         if (set.midi_ch && st < 0xF0u && (st & 0x0Fu) != set.midi_ch - 1u)   /* OPTIONS' MIDI CH */
             continue;
-        if ((st & 0xF0u) == 0x90u && d2)
-            transpose_to((int32_t)d1, -1);
+        if ((st & 0xF0u) == 0x90u || (st & 0xF0u) == 0x80u)
+            midi_note((int32_t)d1, (st & 0xF0u) == 0x90u && d2);
         else if ((st & 0xF0u) == 0xB0u) {
             if (d1 >= 20u && d1 < 20u + NP) {
                 uint32_t p = d1 - 20u;
@@ -527,8 +581,8 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept with SAVE, as the parameters are */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_SAVER, OPT_MIDI, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "SAVER", "MIDI CH"};
+enum { OPT_INPUT, OPT_BIRDS, OPT_SAVER, OPT_SCALE, OPT_MIDI, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "SAVER", "SCALE", "MIDI CH"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -540,6 +594,7 @@ static void opt_text(uint32_t o, char *b)
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
     case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
     case OPT_SAVER: text_cat(b, set.saver_off ? "OFF" : "ON"); break;
+    case OPT_SCALE: text_cat(b, SCALE_NAME[set.scale < NSCALES ? set.scale : 0]); break;
     default:
         if (set.midi_ch)
             int_text((int32_t)set.midi_ch, b, 0);
@@ -565,6 +620,14 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
             host_toggle();                   /* (it says what it does) */
         return;
+    case OPT_SCALE: {
+        int32_t c = clamp((int32_t)set.scale + (e > 0 ? 1 : -1), 0, (int32_t)NSCALES - 1);
+        if (c == set.scale)
+            return;
+        set.scale = (uint8_t)c;
+        params_apply();
+        break;
+    }
     case OPT_SAVER:
         if (set.saver_off == (e < 0))
             return;
@@ -665,10 +728,9 @@ static void input(void)
     int32_t e;
     if ((keys & ~ui.keys) || (btn & ~ui.btn))
         ui.touched = plat_ms();
-    for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
-        uint32_t bit = 1u << k;
-        if ((keys & bit) && !(ui.keys & bit))
-            transpose_to(53 + (int32_t)k + 12 * set.octave, (int32_t)k);
+    if (keys != keys_held) {                 /* the keys held: their notes stream (key 0 is F3) */
+        keys_held = keys;
+        params_apply();
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
@@ -693,6 +755,7 @@ static void input(void)
             if (o != set.octave) {
                 set.octave = (int8_t)o;
                 set_dirty = 1;
+                params_apply();              /* (the held keys' notes move with it) */
                 int_text(o, t, 1);
                 app_say("OCTAVE", o ? t : "0");
             }
@@ -754,7 +817,7 @@ static void input(void)
         uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
         plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF || opt.on ? 1u << B_HOME : 0u) |
                       (set_dirty ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
-                  last_key >= 0 ? 1u << last_key : 0u);
+                  keys_held);
     }
 }
 
@@ -972,10 +1035,10 @@ static void draw_options(void)
             cv_text(4, 0, &FONT_XS, "OPTIONS", C_WHITE);
         else
             cv_text(4, 66, &FONT_XS, "SELECT ROW  KNOB VALUE  HOME BACK", C_DIM);
-        for (o = band * 2u; o < NOPT && o < band * 2u + 2u; o++) {
-            int32_t y = band == 0u ? 16 + (int32_t)o * 28 : 4 + (int32_t)(o - 2u) * 28, lit = o == opt.row;
+        for (o = band * 2u; o < NOPT && o < (band == 0u ? 2u : 5u); o++) {   /* two rows above, three below */
+            int32_t y = band == 0u ? 16 + (int32_t)o * 28 : 1 + (int32_t)(o - 2u) * 21, lit = o == opt.row;
             if (lit)
-                cv_rect(0, y - 2, 240, 24, C_LINE);
+                cv_rect(0, y - 2, 240, band == 0u ? 24 : 21, C_LINE);
             cv_text(12, y, &FONT_S, OPT_NAME[o], lit ? C_WHITE : C_GRAY);
             opt_text(o, t);
             cv_text(228 - text_w(&FONT_S, t), y, &FONT_S, t, lit ? C_WHITE : C_HI);
@@ -1003,12 +1066,11 @@ static void draw_footer(void)
         cv_text(92, 2, &FONT_XS, "BUF", C_GRAY);
         cv_text(118, 2, &FONT_XS, s, C_HI);
     }
-    int_text(transpose, t, 1);
-    cv_text(4, 18, &FONT_XS, "KEY", C_GRAY);
-    cv_text(30, 18, &FONT_XS, transpose ? t : "0", C_HI);
+    cv_text(4, 18, &FONT_XS, "KEYS", C_GRAY);
+    cv_text(34, 18, &FONT_XS, SCALE_NAME[set.scale], keys_held || midi_nheld ? C_WHITE : C_HI);   /* (lit: playing) */
     int_text(set.octave, o, 1);
-    cv_text(64, 18, &FONT_XS, "OCT", C_GRAY);
-    cv_text(90, 18, &FONT_XS, set.octave ? o : "0", C_HI);
+    cv_text(96, 18, &FONT_XS, "OCT", C_GRAY);
+    cv_text(122, 18, &FONT_XS, set.octave ? o : "0", C_HI);
     int_text((int32_t)ui.st.active, t, 0);
     cv_text(150, 2, &FONT_XS, "GRAINS", C_GRAY);
     cv_text(200, 2, &FONT_XS, t, C_HI);

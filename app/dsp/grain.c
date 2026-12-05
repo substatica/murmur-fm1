@@ -31,7 +31,8 @@ static uint8_t cl_cap = CL_NG;
 #define CL_FADES                        /* each grain's envelope: FADE IN, FADE OUT, CURVE (cloud_dsp.c) */
 #define CL_RETUNE                       /* sounding grains follow the pitch as it glides (cloud_dsp.c) */
 static uint32_t detune_ratio(uint32_t ratio);
-#define CL_GRAIN_RATIO(r) detune_ratio(r)   /* each grain's own speed: DETUNE */
+static uint32_t grain_ratio(uint32_t ratio);
+#define CL_GRAIN_RATIO(r) grain_ratio(r)    /* each grain's own speed: a held note's, and DETUNE */
 #include "cloud_dsp.c"
 #include "reverb.c"                     /* Clouds' reverb (MIT), ported to C */
 
@@ -40,6 +41,7 @@ static uint32_t detune_ratio(uint32_t ratio);
 
 static struct {
     float detune_cents;                 /* DETUNE's spread, this chunk */
+    uint32_t note_ratio;                /* the next grain's speed, for a held note (0: the cloud's) */
     uint32_t drng;                      /* its random numbers (apart from the flock's and the grains') */
     rv_t rv;
     uint8_t rv_on, ec_on;
@@ -60,6 +62,10 @@ static struct {
     float mix_s, fb_s;                  /* smoothed */
     float pitch_s;                      /* the pitch as it glides (semitones) */
     float center_s, width_s;            /* POSITION and WIDTH as they glide */
+    int8_t nt[GR_NOTES];                /* the held notes being streamed (NOTE_NONE: a free place) .. */
+    float nph[GR_NOTES];                /* .. each one's clock toward its next grain (1: due) */
+    uint8_t ndue;                       /* .. and those due, a bit each, waiting for a chunk of their own */
+    uint8_t nnext;                      /* (the next of them to look at first: round in turn) */
     uint8_t glide_set;                  /* 0: the glides take the first chunk's values as they are */
     int32_t in_peak, out_peak;
 } G;
@@ -147,6 +153,66 @@ static uint32_t detune_ratio(uint32_t ratio)
     return (uint32_t)((float)ratio * (1.0f + x * (1.0f + x * 0.5f)) + 0.5f);
 }
 
+/* a grain's speed: a held note's (once, for the grain it was asked for), then DETUNE */
+static uint32_t grain_ratio(uint32_t ratio)
+{
+    if (X.note_ratio) {
+        ratio = X.note_ratio;
+        X.note_ratio = 0;
+    }
+    return detune_ratio(ratio);
+}
+
+/* the held notes: each one's clock runs at one grain every half SIZE (so about two of its grains sound at once; at
+ * least every 12 ms), a new one's first grain at once, a let-go one forgotten. One grain a chunk is asked for: the
+ * next due, in turn. Returns its place (or -1: none due) */
+#define NOTE_NONE (-128)
+static int32_t notes_step(const gr_params_t *p, float size_s, uint32_t n)
+{
+    uint32_t i, j, nn = p->nnotes < GR_NOTES ? p->nnotes : GR_NOTES;
+    float every = size_s * 0.5f < 0.012f ? 0.012f : size_s * 0.5f, adv = (float)n / (44100.0f * every);
+    for (i = 0; i < GR_NOTES; i++) {           /* the let-go ones */
+        int held = 0;
+        if (G.nt[i] == NOTE_NONE)
+            continue;
+        for (j = 0; j < nn; j++)
+            held |= p->notes[j] == G.nt[i];
+        if (!held) {
+            G.nt[i] = NOTE_NONE;
+            G.ndue &= (uint8_t)~(1u << i);
+        }
+    }
+    for (j = 0; j < nn; j++) {                 /* the new ones: a place each, due now */
+        int found = 0;
+        for (i = 0; i < GR_NOTES; i++)
+            found |= G.nt[i] == p->notes[j];
+        for (i = 0; !found && i < GR_NOTES; i++)
+            if (G.nt[i] == NOTE_NONE) {
+                G.nt[i] = p->notes[j];
+                G.nph[i] = 1.0f;
+                found = 1;
+            }
+    }
+    for (i = 0; i < GR_NOTES; i++) {           /* the clocks */
+        if (G.nt[i] == NOTE_NONE)
+            continue;
+        G.nph[i] += G.nph[i] >= 1.0f ? 0.0f : adv;
+        if (G.nph[i] >= 1.0f) {
+            G.ndue |= (uint8_t)(1u << i);
+            G.nph[i] -= G.nph[i] >= 1.0f ? 1.0f : 0.0f;
+        }
+    }
+    for (i = 0; i < GR_NOTES; i++) {           /* one of the due, in turn */
+        uint32_t k = (G.nnext + i) % GR_NOTES;
+        if (G.ndue & (1u << k)) {
+            G.ndue &= (uint8_t)~(1u << k);
+            G.nnext = (uint8_t)((k + 1u) % GR_NOTES);
+            return (int32_t)k;
+        }
+    }
+    return -1;
+}
+
 /* ------------------------------------------------------------- the API --- */
 void gr_defaults(gr_params_t *p)
 {
@@ -180,6 +246,7 @@ void gr_defaults(gr_params_t *p)
     p->quality = 0;
     p->grains = 16;
     p->trigger = 0;
+    p->nnotes = 0;
 }
 
 void gr_fx_init(int16_t *reverb_buf, int16_t *delay_buf, uint32_t dly_log2)
@@ -221,6 +288,10 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
     G.fb_s = 0.0f;
     G.in_peak = G.out_peak = 0;
     G.glide_set = 0;
+    for (i = 0; i < GR_NOTES; i++)
+        G.nt[i] = NOTE_NONE;
+    G.ndue = 0;
+    G.nnext = 0;
     X.rv_on = X.ec_on = 0;                        /* (gr_fx_init gives them buffers) */
     X.drng = seed ^ 0xDE7u;
     X.detune_cents = 0.0f;
@@ -335,6 +406,15 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     }
     c.spread = (int32_t)(clamp01(p->spread) * 65535.0f);
     c.trigger = p->trigger;
+    X.note_ratio = 0;
+    {                                                /* a held note's grain due: asked for, at its pitch */
+        int32_t k = notes_step(p, (float)c.size / 44100.0f, n);
+        if (k >= 0 && !c.trigger) {
+            float s = G.pitch_s + (float)G.nt[k];
+            c.trigger = 1;
+            X.note_ratio = ratio_q16(s < -48.0f ? -48.0f : s > 48.0f ? 48.0f : s);
+        }
+    }
     c.down = (uint8_t)down;
     cl_cap = (uint8_t)(p->grains < 1u ? 1u : p->grains > CL_NG ? CL_NG : p->grains);
     {
