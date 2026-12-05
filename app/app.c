@@ -22,12 +22,12 @@
  *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept),
  *               BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the
  *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (after 30 s untouched, the whole screen: the
- *               FLOCK alone, WAVE+FLOCK over the window's waveform, or FULL, the view; OFF; a touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
+ *               FLOCK alone, WAVE+FLOCK over the window's waveform, or FULL, the view; OFF; a touch only wakes it), KEY SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
  *               USER+FACT), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
  *               was left, LAST; OFF: as MURMUR), MIDI CH
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
- *               cloud at PITCH; OPTIONS' SCALE maps the keys to a scale or to intervals
+ *               cloud at PITCH; OPTIONS' KEY SCALE maps the keys to a scale or to intervals
  *   OCT- OCT+   the keys' octave                  SAVE            the user presets, listed: SELECT a slot, PLAY
  *               loads it, OCT- deletes it (REC confirms), REC names it and saves there (the keys type A..Z, the top
  *               key a space; K1 the letter, K2 the cursor, OCT+ erases; REC saves, SAVE cancels); SAVE or HOME back.
@@ -149,7 +149,7 @@ typedef struct {
     uint8_t saver_off;                       /* OPTIONS' SAVER: 0 FLOCK (the default), 1 OFF, 2 WAVE+FLOCK, 3 FULL (SV_*).
                                               * (It fills what was the struct's padding, saved as 0: older settings
                                               * load, the saver on) */
-    uint8_t scale;                           /* OPTIONS' SCALE: the keys' (SCALE_*); 0 CHROM */
+    uint8_t scale;                           /* OPTIONS' KEY SCALE: the keys' (SCALE_*); 0 CHROM */
     uint8_t scroll;                          /* OPTIONS' PRESETS: what the PRESET knob steps through (SCROLL_*) */
     uint8_t glide;                           /* OPTIONS' GLIDE: a preset's load glides over this x 0.5 s (0: at once) */
     uint8_t restore;                         /* OPTIONS' RESTORE: 1 power-on as it was left (LAST), 0 MURMUR's */
@@ -187,7 +187,7 @@ static uint32_t keys_held;                  /* the panel's keys held (a bit each
 static int8_t midi_held[GR_NOTES];           /* MIDI notes held (their numbers), .. */
 static uint8_t midi_nheld;                       /* .. how many */
 
-/* OPTIONS' SCALE: the keys step through it, a key a step (no dead keys, none doubled), C4 the sound's own pitch;
+/* OPTIONS' KEY SCALE: the keys step through it, a key a step (no dead keys, none doubled), C4 the sound's own pitch;
  * MIDI notes snap down to it. Scales suit a sound on one key centre (a drone, a note); the intervals suit anything,
  * a chord or a progression too, as a grain is the sound moved whole */
 #define NSCALES 7u
@@ -1238,7 +1238,7 @@ static void midi(void)
 #define HOME_HOLD_MS 600u
 enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI,
        OPT_STATUS, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SCALE", "PRESETS", "GLIDE",
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "KEY SCALE", "PRESETS", "GLIDE",
                                             "RESTORE", "MIDI CH", "STATUS"};
 static struct {
     uint8_t on, row;
