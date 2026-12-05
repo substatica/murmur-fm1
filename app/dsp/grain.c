@@ -42,8 +42,9 @@ static uint32_t grain_ratio(uint32_t ratio);
 static struct {
     float detune_cents;                 /* DETUNE's spread, this chunk */
     uint32_t note_ratio;                /* the next grain's speed, for a held note (0: the cloud's) */
-    uint8_t arp_n, arp_i;               /* ARP: the pattern's steps (0: off), the next one */
+    uint8_t arp_n, arp_i, arp_rand;     /* ARP: the pattern's steps (0: off), the one now, at random */
     int8_t arp[GR_ARP];
+    float arp_hz, arp_ph;               /* .. its clock (0: a step a grain), and how far to the next step */
     uint32_t drng;                      /* its random numbers (apart from the flock's and the grains') */
     rv_t rv;
     uint8_t rv_on, ec_on;
@@ -157,6 +158,19 @@ static uint32_t detune_ratio(uint32_t ratio)
     return (uint32_t)((float)ratio * (1.0f + x * (1.0f + x * 0.5f)) + 0.5f);
 }
 
+/* ARP's next step: in order, round, or any other at random */
+static void arp_next(void)
+{
+    if (X.arp_rand && X.arp_n > 1u) {
+        uint32_t k;
+        X.drng = X.drng * 1664525u + 1013904223u;
+        k = (X.drng >> 16) % (X.arp_n - 1u);
+        X.arp_i = (uint8_t)((X.arp_i + 1u + k) % X.arp_n);   /* (never the same twice running) */
+    } else {
+        X.arp_i = (uint8_t)(X.arp_i + 1u >= X.arp_n ? 0u : X.arp_i + 1u);
+    }
+}
+
 /* a grain's speed: a held note's (once, for the grain it was asked for), then ARP's next step (each grain the next,
  * round the pattern; at most 4 octaves up, as PITCH), then DETUNE */
 static uint32_t grain_ratio(uint32_t ratio)
@@ -167,9 +181,11 @@ static uint32_t grain_ratio(uint32_t ratio)
     }
     if (X.arp_n) {
         float r;
+        if (X.arp_hz <= 0.0f)                         /* (a step a grain) */
+            arp_next();
         if (X.arp_i >= X.arp_n)
             X.arp_i = 0;
-        r = (float)ratio * (float)ratio_q16((float)X.arp[X.arp_i++]) * (1.0f / 65536.0f);
+        r = (float)ratio * (float)ratio_q16((float)X.arp[X.arp_i]) * (1.0f / 65536.0f);
         ratio = r > 1048576.0f ? 1048576u : r < 4096.0f ? 4096u : (uint32_t)r;
     }
     return detune_ratio(ratio);
@@ -270,6 +286,8 @@ void gr_defaults(gr_params_t *p)
     p->trigger = 0;
     p->nnotes = 0;
     p->arp_n = 0;
+    p->arp_rand = 0;
+    p->arp_hz = 0.0f;
 }
 
 void gr_fx_init(int16_t *reverb_buf, int16_t *delay_buf, uint32_t dly_log2)
@@ -320,7 +338,8 @@ void gr_init(int16_t *ring, uint32_t len_log2, uint32_t seed)
     X.rv_on = X.ec_on = 0;                        /* (gr_fx_init gives them buffers) */
     X.drng = seed ^ 0xDE7u;
     X.detune_cents = 0.0f;
-    X.arp_n = X.arp_i = 0;
+    X.arp_n = X.arp_i = X.arp_rand = 0;
+    X.arp_hz = X.arp_ph = 0.0f;
     X.rv_amount = 0.0f;
 }
 
@@ -452,6 +471,15 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         X.arp_n = p->arp_n < GR_ARP ? p->arp_n : GR_ARP;
         for (k = 0; k < X.arp_n; k++)
             X.arp[k] = p->arp[k];
+        X.arp_rand = p->arp_rand;
+        X.arp_hz = p->arp_hz;
+        if (X.arp_n && X.arp_hz > 0.0f) {            /* its clock: the next step when due */
+            X.arp_ph += (float)n * X.arp_hz * (1.0f / 44100.0f);
+            if (X.arp_ph >= 1.0f) {
+                X.arp_ph -= (float)(int32_t)X.arp_ph;
+                arp_next();
+            }
+        }
     }
     {                                                /* a held note's grain due: asked for, at its pitch */
         int32_t k = notes_step(p, (float)c.size / 44100.0f, n);

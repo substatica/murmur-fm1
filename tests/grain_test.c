@@ -146,7 +146,7 @@ static void test_level(void)
 }
 
 /* ARP: each grain the next step of the pattern; a sine in, the wet's zero crossings rise with the steps' pitch */
-static double arp_zc(uint32_t n, int8_t a0, int8_t a1)
+static double arp_zc(uint32_t n, int8_t a0, int8_t a1, float hz, uint8_t rnd)
 {
     static int32_t in[512], out[512];
     gr_params_t p;
@@ -157,6 +157,8 @@ static double arp_zc(uint32_t n, int8_t a0, int8_t a1)
     p.arp_n = (uint8_t)n;
     p.arp[0] = a0;
     p.arp[1] = a1;
+    p.arp_hz = hz;
+    p.arp_rand = rnd;
     gr_init(ring, RING_LOG2, 5);
     for (i = 0; i < 4u * SR; i += 256u) {
         sine(in, i, 256);
@@ -173,8 +175,12 @@ static double arp_zc(uint32_t n, int8_t a0, int8_t a1)
 
 static void test_arp(void)
 {
-    double off = arp_zc(0, 0, 0), up = arp_zc(1, 12, 0), alt = arp_zc(2, 0, 12);
-    printf("  arp: zero crossings off %.4f, octave up %.4f, 0/12 %.4f%c", off, up, alt, 10);
+    double off = arp_zc(0, 0, 0, 0.0f, 0), up = arp_zc(1, 12, 0, 0.0f, 0), alt = arp_zc(2, 0, 12, 0.0f, 0);
+    double clk = arp_zc(2, 0, 12, 3.0f, 0), rnd = arp_zc(2, 0, 12, 3.0f, 1);
+    printf("  arp: zero crossings off %.4f, octave up %.4f, 0/12 %.4f, at 3 Hz %.4f, random %.4f%c", off, up, alt,
+           clk, rnd, 10);
+    CHECK(clk > off * 1.15 && clk < up * 0.9, "arp 0/12 at 3 Hz: %.4f between %.4f and %.4f", clk, off, up);
+    CHECK(rnd > off * 1.15 && rnd < up * 0.9, "arp random: %.4f between %.4f and %.4f", rnd, off, up);
     CHECK(up > off * 1.7 && up < off * 2.3, "arp +12: %.4f against %.4f", up, off);
     CHECK(alt > off * 1.15 && alt < up * 0.9, "arp 0/12: %.4f between %.4f and %.4f", alt, off, up);
 }

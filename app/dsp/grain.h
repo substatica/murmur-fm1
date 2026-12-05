@@ -73,8 +73,11 @@ typedef struct {
                        * own sounding at once (one each half SIZE), alongside the cloud at PITCH; a new note's first
                        * grain starts at once */
     int8_t notes[GR_NOTES];   /* .. each in semitones from PITCH (C4: 0) */
-    uint8_t arp_n;    /* ARP: each new grain (the cloud's and the notes') the next step of the pattern, round (0: off) */
-    int8_t arp[GR_ARP];       /* .. its steps, semitones on top of the grain's pitch */
+    uint8_t arp_n;    /* ARP: the grains (the cloud's and the notes') stepped through a pattern, round (0: off) */
+    int8_t arp[GR_ARP];       /* .. its steps, semitones on top of the grain's pitch, in order */
+    uint8_t arp_rand; /* .. 1: any step next, at random (not in order) */
+    float arp_hz;     /* .. the next step this often (each new grain takes the step it is on); 0: each new grain the
+                       * next step */
 } gr_params_t;
 
 typedef struct {

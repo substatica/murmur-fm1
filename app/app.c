@@ -13,17 +13,17 @@
  *               EDIT MOTION, GLO GLOBAL (GAIN: the input's, FDBK, MIX, QUAL); SELECT turns through them.
  *               MOTION's MODE MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between
  *               them) or a FWD / REV playhead (SPEED its sweep; flock.c)
- *   ALGO        the page's rows (FX: REVERB, DELAY, DRIVE, CHORUS; FLOCK: SPECIES)
+ *   ALGO        the page's rows (FX: REVERB, DELAY, DRIVE, CHORUS, ARP; FLOCK: SPECIES)
  *   PRESET      the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
- *   ARP         on / off: each new grain the next step of OPTIONS' ARP pattern (5TH: 0, 7, 12, 7), round
+ *   ARP         on / off: the grains stepped through FX's ARP row's INTERVAL, at its RATE, in its DIR
  *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
  *   HOME        the GRAIN page; held: OPTIONS (SELECT a row, any knob its value, HOME back): INPUT
  *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept),
  *               BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the
  *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (ON: after 30 s untouched, the birds alone
  *               fill the screen; the next touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
- *               MIN PENTA, 4TH+5TH, 5TH+OCT), ARP (its pattern), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
+ *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
  *               USER+FACT), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
  *               was left, LAST; OFF: as MURMUR), MIDI CH
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
@@ -32,7 +32,7 @@
  *               loads it, OCT- deletes it (REC confirms), REC names it and saves there (the keys type A..Z, the top
  *               key a space; K1 the letter, K2 the cursor, OCT+ erases; REC saves, SAVE cancels); SAVE or HOME back.
  *               The sound and options are kept by themselves
- *   MIDI        notes as the keys; CC 20..59 the parameters in enum order (48 SPECIES, 49.. DRIVE, CHORUS, LFO); CC 64 (sustain)
+ *   MIDI        notes as the keys; CC 20..62 the parameters in enum order (48 SPECIES, 49.. DRIVE, CHORUS, LFO, 60.. ARP); CC 64 (sustain)
  *               FREEZE; program change 0..9 the factory presets, 10..25 the user ones
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
@@ -47,18 +47,21 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
 #define NONE 0xFFu                           /* an empty knob on a page */
+#define NARPS 10u                            /* ARP's INTERVALs */
 #define NLDEST 32u                           /* the LFO's DESTs: 31 parameters and GRAIN LVL */
 #define LD_LEVEL 31u
 /* the parameters, in MIDI CC order (CC 20 on) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
        P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_GAIN, P_FDBK,
        P_MIX, P_QUAL, P_SPECIES, P_DRIVE, P_DRTYPE, P_DRTONE, P_DRMIX, P_CHRATE, P_CHDEPTH, P_CHMIX, P_LRATE, P_LDEPTH,
-       P_LSHAPE, P_LDEST, NP };
+       P_LSHAPE, P_LDEST, P_ARATE, P_AIV, P_ADIR, NP };
 /* older saves' parameters: MRM8, MRM9 and the user bank MRP1 had 27, before GLOBAL, in this order (FROM_9: each one's
- * place now); MRMA and MRP2 had 28, as now to QUAL; MRMB and MRP3 29, to SPECIES */
+ * place now); MRMA and MRP2 had 28, as now to QUAL; MRMB and MRP3 29, to SPECIES; MRMC .. MRME and MRP4 40, to
+ * the LFO's DEST */
 #define NP_9 27u
 #define NP_A 28u
 #define NP_B 29u
+#define NP_C 40u
 static const uint8_t FROM_9[NP_9] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH,
                                      P_SWIRL, P_SPREAD, P_SCATTER, P_MODE, P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX,
                                      P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX};
@@ -77,6 +80,7 @@ static const struct {
     {"DRIVE", 127, 50}, {"TYPE", 3, 0}, {"TONE", 127, 90}, {"LEVEL", 127, 0},
     {"RATE", 127, 64}, {"DEPTH", 127, 64}, {"MIX", 127, 0},
     {"RATE", 127, 50}, {"DEPTH", 127, 0}, {"SHAPE", 5, 0}, {"DEST", NLDEST - 1u, 0},
+    {"RATE", 127, 64}, {"INTERVAL", NARPS - 1u, 2}, {"DIR", 3, 2},
 };
 static const char *const DRTYPE_NAME[4] = {"SOFT", "HARD", "FOLD", "BITS"};
 /* the LFO: its shapes, and what it can move (DEST: an index into LFO_DEST; the switches, the options, GAIN and its
@@ -96,18 +100,19 @@ static const char *const SPECIES_NAME[GR_SPECIES] = {"STARLING", "DUNLIN", "GOOS
 static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
 /* the pages (sections), each rows of four: SELECT or EDIT the page, ALGO the row in it */
 #define NPAGES 7u
-#define MAXROWS 4u
+#define MAXROWS 5u
 /* (in the panel buttons' order: HOME GRAIN, FX, SEL FLOCK, ENV, LFO, EDIT MOTION, GLO GLOBAL) */
 enum { PG_GRAIN, PG_FX, PG_FLOCK, PG_ENV, PG_LFO, PG_MOTION, PG_GLOBAL };
 static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "FX", "FLOCK", "ENV", "LFO", "MOTION", "GLOBAL"};
-static const uint8_t PAGE_ROWS[NPAGES] = {1, 4, 2, 1, 1, 1, 1};
-static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {"REVERB", "DELAY", "DRIVE", "CHORUS"}, {0, "SPECIES"},
+static const uint8_t PAGE_ROWS[NPAGES] = {1, 5, 2, 1, 1, 1, 1};
+static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {"REVERB", "DELAY", "DRIVE", "CHORUS", "ARP"}, {0, "SPECIES"},
                                                       {0}, {0}, {0}, {0}};
 static const uint8_t PAGE[NPAGES][MAXROWS][4] = {{{P_POS, P_SIZE, P_DENS, P_PITCH}},
                                                  {{P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                                   {P_DTIME, P_DFDBK, P_DTONE, P_DMIX},
                                                   {P_DRIVE, P_DRTYPE, P_DRTONE, P_DRMIX},
-                                                  {P_CHRATE, P_CHDEPTH, P_CHMIX, NONE}},
+                                                  {P_CHRATE, P_CHDEPTH, P_CHMIX, NONE},
+                                                  {P_ARATE, P_AIV, P_ADIR, NONE}},
                                                  {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
                                                   {P_SPECIES, NONE, NONE, NONE}},
                                                  {{P_FIN, P_FOUT, P_CURVE, P_GRAINS}},
@@ -121,12 +126,13 @@ static const uint8_t PAGE_FROM_C[6] = {PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG
 static uint8_t page_row;                     /* the row shown of the page (not kept: power-on, the first) */
 #define PAGE_P(i) (PAGE[set.page][page_row][i])
 
-#define SET_MAGIC 0x4D524D45u                /* "MRME"; "MRMD" (no ARP), "MRMC" (the pages in their old order), "MRMB" (no DRIVE, CHORUS, LFO), "MRMA" (no SPECIES), "MRM9"
+#define SET_MAGIC 0x4D524D46u                /* "MRMF"; "MRME" (ARP's pattern an option), "MRMD" (no ARP), "MRMC" (the pages in their old order), "MRMB" (no DRIVE, CHORUS, LFO), "MRMA" (no SPECIES), "MRM9"
                                               * (before GLOBAL and GAIN) and "MRM8"
                                               * (no presets) load (settings_old), what they lack as new (MRM7: no
                                               * options; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no
                                               * FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
                                               * loads the defaults */
+#define SET_MAGIC_E 0x4D524D45u
 #define SET_MAGIC_D 0x4D524D44u
 #define SET_MAGIC_C 0x4D524D43u
 #define SET_MAGIC_B 0x4D524D42u
@@ -150,7 +156,7 @@ typedef struct {
     uint8_t edited;                          /* .. and changed since */
     uint8_t accent;                          /* OPTIONS' COLOR: the screen's theme (gfx.c PALETTES; APP_PALETTE, amber,
                                               * by default) */
-    uint8_t arp_iv;                          /* OPTIONS' ARP: its pattern (ARP_*) */
+    uint8_t arp_iv;                          /* (MRME's OPTIONS' ARP, now ARP's INTERVAL: unused) */
     uint8_t arp;                             /* ARP (the button): on */
 } settings_t;
 #define SET_TAIL 14u                         /* (the fields after v, octave .. arp: a byte each, in this order) */
@@ -203,15 +209,16 @@ static int32_t scale_snap(int32_t s)         /* semitones from C4, down to the s
     return 12 * o + best;
 }
 
-/* OPTIONS' ARP: the pattern ARP (the button) steps the grains through, one grain the next step, up and back down */
-#define NARPS 10u
-static const char *const ARP_NAME[NARPS] = {"OCTAVE", "OCT UP+DN", "5TH", "4TH", "MAJOR", "MINOR", "SUS4", "MAJ7",
+/* ARP (FX's ARP row; the button turns it on): INTERVAL, the notes it steps through (up from the grain's pitch), DIR
+ * the way through them (UP+DN: up and back, not repeating the ends; RANDOM: any next), RATE a step each new grain
+ * (GRAIN) or on a clock */
+static const char *const ARP_NAME[NARPS] = {"OCTAVE", "2 OCT", "5TH", "4TH", "MAJOR", "MINOR", "SUS4", "MAJ7",
                                             "MIN7", "PENTA"};
-static const uint8_t ARP_N[NARPS] = {2, 4, 4, 4, 6, 6, 6, 8, 8, 10};
-static const int8_t ARP_ST[NARPS][GR_ARP] = {{0, 12}, {0, 12, 0, -12}, {0, 7, 12, 7}, {0, 5, 12, 5},
-                                             {0, 4, 7, 12, 7, 4}, {0, 3, 7, 12, 7, 3}, {0, 5, 7, 12, 7, 5},
-                                             {0, 4, 7, 11, 12, 11, 7, 4}, {0, 3, 7, 10, 12, 10, 7, 3},
-                                             {0, 2, 4, 7, 9, 12, 9, 7, 4, 2}};
+static const uint8_t ARP_N[NARPS] = {2, 3, 3, 3, 4, 4, 4, 5, 5, 6};
+static const int8_t ARP_ST[NARPS][6] = {{0, 12}, {0, 12, 24}, {0, 7, 12}, {0, 5, 12}, {0, 4, 7, 12}, {0, 3, 7, 12},
+                                        {0, 5, 7, 12}, {0, 4, 7, 11, 12}, {0, 3, 7, 10, 12}, {0, 2, 4, 7, 9, 12}};
+static const char *const ADIR_NAME[4] = {"UP", "DOWN", "UP+DN", "RANDOM"};
+#define ARP_HZ(v) (0.5f * fm_exp2f((float)((v) - 1u) / 126.0f * 5.3219f))   /* RATE 1..127: 0.5 .. 20 Hz (0: GRAIN) */
 
 /* the notes held, for the engine: the keys (by the scale, from C4 = key 7, and the octave) then MIDI's */
 static void notes_fill(gr_params_t *p)
@@ -223,12 +230,18 @@ static void notes_fill(gr_params_t *p)
     for (i = 0; i < midi_nheld && n < GR_NOTES; i++)
         p->notes[n++] = (int8_t)clamp(scale_snap((int32_t)midi_held[i] - 60), -48, 48);
     p->nnotes = (uint8_t)n;
-    p->arp_n = 0;                            /* (and ARP: its pattern, when it's on) */
+    p->arp_n = 0;                            /* (and ARP: its pattern, when it's on, in its DIR's order) */
     if (set.arp) {
-        uint32_t a = set.arp_iv < NARPS ? set.arp_iv : 0u;
-        p->arp_n = ARP_N[a];
-        for (k = 0; k < ARP_N[a]; k++)
-            p->arp[k] = ARP_ST[a][k];
+        uint32_t a = set.v[P_AIV] < NARPS ? set.v[P_AIV] : 0u, m = ARP_N[a], d = set.v[P_ADIR] & 3u;
+        n = 0;
+        for (k = 0; k < m; k++)
+            p->arp[n++] = ARP_ST[a][d == 1u ? m - 1u - k : k];
+        if (d == 2u)                         /* UP+DN: back down, the ends not twice */
+            for (k = m - 1u; k-- > 1u;)
+                p->arp[n++] = ARP_ST[a][k];
+        p->arp_n = (uint8_t)n;
+        p->arp_rand = d == 3u;
+        p->arp_hz = set.v[P_ARATE] ? ARP_HZ(set.v[P_ARATE]) : 0.0f;
     }
 }
 
@@ -274,8 +287,9 @@ typedef struct {
     uint8_t used;
     uint8_t v[NP];
 } upreset_t;
-#define UBANK_MAGIC 0x4D525034u              /* "MRP4"; "MRP3" (to SPECIES), "MRP2" (no SPECIES) and "MRP1" (before
+#define UBANK_MAGIC 0x4D525035u              /* "MRP5"; "MRP4" (no ARP row), "MRP3" (to SPECIES), "MRP2" (no SPECIES) and "MRP1" (before
                                               * GAIN: FROM_9) load */
+#define UBANK_MAGIC_4 0x4D525034u
 #define UBANK_MAGIC_3 0x4D525033u
 #define UBANK_MAGIC_2 0x4D525032u
 #define UBANK_MAGIC_1 0x4D525031u
@@ -297,7 +311,7 @@ static void params_old(uint8_t *v, const uint8_t *o, uint32_t np)   /* an older 
         v[np == NP_9 ? FROM_9[i] : i] = o[i];
 }
 static struct {                              /* the user presets as shown (their values stay in the flash till one
-                                              * is loaded or saved: the bank, 612 bytes, on the stack meanwhile) */
+                                              * is loaded or saved: the bank, 868 bytes, on the stack meanwhile) */
     uint16_t used;                           /* a bit a slot */
     char name[NUSER][NAME_LEN];
 } uidx PLAT_POOL;                            /* 162 bytes (docs/DESIGN.md section 3) */
@@ -327,6 +341,8 @@ static void bank_load(ubank_t *b)            /* the bank from the flash (none ye
         np = NP_A;
     else if (mg == UBANK_MAGIC_3)
         np = NP_B;
+    else if (mg == UBANK_MAGIC_4)
+        np = NP_C;
     if (!np || got != (int)(4u + NUSER * (NAME_LEN + 1u + np)))
         return;
     for (s = 0; s < NUSER; s++) {            /* (each preset's parameters to their places now; the new ones as new) */
@@ -531,7 +547,7 @@ static void settings_defaults(void)
     set.preset = 0;                          /* (the defaults are MURMUR's) */
     set.edited = 0;
     set.accent = APP_PALETTE;
-    set.arp_iv = 2;                          /* (5TH) */
+    set.arp_iv = 0;
     set.arp = 0;
 }
 
@@ -561,7 +577,9 @@ static int settings_old(const uint8_t *raw, int got)
     else if (mg == SET_MAGIC_B && got == 48)
         np = NP_B, nf = 12u;
     else if ((mg == SET_MAGIC_C || mg == SET_MAGIC_D) && got == 56)
-        np = NP, nf = 12u;                   /* (to COLOR) */
+        np = NP_C, nf = 12u;                 /* (to COLOR) */
+    else if (mg == SET_MAGIC_E && got == 60)
+        np = NP_C, nf = 14u;                 /* (to ARP) */
     else
         return 0;
     params_old(set.v, raw + 4u, np);
@@ -573,6 +591,11 @@ static int settings_old(const uint8_t *raw, int got)
         set.page = set.page < 6u ? PAGE_FROM_C[set.page] : 0u;   /* (the pages' old order) */
     if (mg == SET_MAGIC_8)
         set.preset = NO_PRESET;              /* (before presets: none loaded) */
+    if (mg == SET_MAGIC_E) {                 /* ARP's pattern, an option then (up and back down): INTERVAL now */
+        set.v[P_AIV] = set.arp_iv == 1u ? 0u : set.arp_iv < NARPS ? set.arp_iv : 2u;
+        set.v[P_ADIR] = 2;
+        set.v[P_ARATE] = 0;                  /* (a step a grain, as it was) */
+    }
     return 1;
 }
 
@@ -594,7 +617,7 @@ static void settings_load(void)
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
          set.page < NPAGES && set.contain <= 1u && set.midi_ch <= 16u && set.saver_off <= 1u &&
          set.scale < NSCALES && set.scroll < 4u && set.glide <= 20u && set.restore <= 1u && set.edited <= 1u &&
-         set.accent < NPALETTES && set.arp_iv < NARPS && set.arp <= 1u &&
+         set.accent < NPALETTES && set.arp <= 1u &&
          (set.preset < NFACT || (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER) || set.preset == NO_PRESET ||
           set.preset == PRE_RANDOM);
     for (i = 0; ok && i < NP; i++)
@@ -742,6 +765,18 @@ static void value_text(uint32_t p, char *b)
         break;
     case P_LDEST:
         text_cat(b, LFO_DEST_NAME[v % NLDEST]);
+        break;
+    case P_AIV:
+        text_cat(b, ARP_NAME[v < NARPS ? v : 0u]);
+        break;
+    case P_ADIR:
+        text_cat(b, ADIR_NAME[v & 3u]);
+        break;
+    case P_ARATE:                            /* GRAIN (a step a new grain), then 0.5 .. 20 Hz */
+        if (v)
+            num1_text(ARP_HZ(v), b, "Hz");
+        else
+            text_cat(b, "GRAIN");
         break;
     case P_LRATE:                            /* 0.02 .. 10 Hz */
         num1_text(0.02f * fm_exp2f((float)v / 127.0f * 8.9658f), b, "Hz");
@@ -1012,8 +1047,9 @@ static void morph_to(const uint8_t *to)      /* to these values: at once (GLIDE 
         if (i == P_GAIN)                     /* (the input's gain: the source's, no preset's) */
             continue;
         if (i != P_MODE && i != P_QUAL && i != P_SPECIES && i != P_DRTYPE && i != P_LSHAPE && i != P_LDEST &&
-            set.glide && now != (float)mo.to[i])
-            act |= 1ull << i;                /* (MODE, QUAL, SPECIES, TYPE, SHAPE, DEST can only switch: at once) */
+            i != P_AIV && i != P_ADIR && set.glide && now != (float)mo.to[i])
+            act |= 1ull << i;                /* (MODE, QUAL, SPECIES, TYPE, SHAPE, DEST, INTERVAL, DIR can only
+                                              * switch: at once) */
         else
             set.v[i] = to[i];
     }
@@ -1195,9 +1231,9 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept by themselves (LAST, with the sound) */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_ARP, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE,
-       OPT_MIDI, OPT_STATUS, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SCALE", "ARP", "PRESETS", "GLIDE",
+enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI,
+       OPT_STATUS, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SCALE", "PRESETS", "GLIDE",
                                             "RESTORE", "MIDI CH", "STATUS"};
 static struct {
     uint8_t on, row;
@@ -1225,7 +1261,6 @@ static void opt_text(uint32_t o, char *b)
         break;
     }
     case OPT_SCALE: text_cat(b, SCALE_NAME[set.scale < NSCALES ? set.scale : 0]); break;
-    case OPT_ARP: text_cat(b, ARP_NAME[set.arp_iv < NARPS ? set.arp_iv : 0]); break;
     case OPT_PRESETS: text_cat(b, SCROLL_NAME[set.scroll & 3u]); break;
     case OPT_GLIDE:
         if (set.glide)
@@ -1265,14 +1300,6 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         if (c == set.scale)
             return;
         set.scale = (uint8_t)c;
-        params_apply();
-        break;
-    }
-    case OPT_ARP: {
-        int32_t c = clamp((int32_t)set.arp_iv + (e > 0 ? 1 : -1), 0, (int32_t)NARPS - 1);
-        if (c == set.arp_iv)
-            return;
-        set.arp_iv = (uint8_t)c;
         params_apply();
         break;
     }
@@ -1591,11 +1618,11 @@ static void input(void)
                 page_go(PG_FX);
             break;
         case B_REC: freeze_set(!frozen); break;
-        case B_ARP:                          /* ARP: on / off (its pattern: OPTIONS' ARP) */
+        case B_ARP:                          /* ARP: on / off (its RATE, INTERVAL, DIR: FX's ARP row) */
             set.arp = (uint8_t)!set.arp;
             params_apply();
             mark_dirty();
-            app_say("ARP", set.arp ? ARP_NAME[set.arp_iv < NARPS ? set.arp_iv : 0] : "OFF");
+            app_say("ARP", set.arp ? ARP_NAME[set.v[P_AIV] < NARPS ? set.v[P_AIV] : 0] : "OFF");
             break;
         case B_PLAY: trig_req++; break;
         case B_SEQ: randomize(); break;     /* (all the settings: a random sound) */
