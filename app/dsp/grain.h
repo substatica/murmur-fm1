@@ -49,6 +49,8 @@ typedef struct {
     float dly_tone;   /* 0..1: .. the loop's low-pass, dark .. open */
     float dly_mix;    /* 0..1: .. how much of the echoes is added */
     uint8_t freeze;   /* 1: the buffer stops recording; the grains play what it holds */
+    uint8_t contain;  /* the free flock: 1 kept inside the window (turning back before its edges), 0 free to swoop out
+                       * past them (out of sight and silent until it returns) */
     uint8_t quality;  /* 0..GR_QUALITIES-1: the buffer's rate, full / half / quarter */
     uint8_t grains;   /* grains at once at most, 1..GR_MAX_GRAINS (CPU) */
     uint8_t trigger;  /* 1: one grain now (cleared by the caller after a gr_process) */
@@ -88,6 +90,7 @@ typedef struct {
     uint8_t singing;
     uint8_t level;    /* its grain's envelope now, 0 .. 255 (the loudest, if more than one), as the grain plays it */
     int16_t wx;       /* its place across the window: -32767 (the newest edge) .. 32767 (the oldest); for the intro */
+    uint8_t out;      /* 1: out past the window's edge (or the stereo field's): not to be drawn, gives no grains */
 } gr_bird_t;
 uint32_t gr_flock(gr_bird_t *b, uint32_t max);
 /* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. GR_FORMS - 1, and how

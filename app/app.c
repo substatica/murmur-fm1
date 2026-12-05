@@ -16,7 +16,8 @@
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
- *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), MIDI CH
+ *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (FREE: the flock may swoop out
+ *               of the window and back; INSIDE: kept in it), MIDI CH
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
  *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
@@ -69,7 +70,7 @@ typedef struct {
     uint8_t v[NP];
     int8_t octave;                           /* the keys: -2 .. +2 */
     uint8_t page;
-    uint8_t spare;                           /* (was the BIRDS option: kept so saved settings still load) */
+    uint8_t contain;                         /* OPTIONS' BIRDS: 0 FREE (the default), 1 INSIDE */
     uint8_t midi_ch;                         /* OPTIONS: MIDI in on channel 1..16, or 0: all */
 } settings_t;
 static settings_t set;
@@ -117,6 +118,7 @@ static void params_apply(void)
     p.dly_mix = v01(P_DMIX);
     p.grains = set.v[P_GRAINS] ? set.v[P_GRAINS] : 1u;
     p.freeze = frozen;
+    p.contain = set.contain;
     p.trigger = 0;
     live = p;                                /* (the audio interrupt copies it whole each block) */
 }
@@ -129,7 +131,7 @@ static void settings_defaults(void)
         set.v[i] = PD[i].def;
     set.octave = 0;
     set.page = 0;
-    set.spare = 0;
+    set.contain = 0;
     set.midi_ch = 0;
 }
 
@@ -137,7 +139,7 @@ static void settings_load(void)
 {
     uint32_t i;
     int ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
-             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES &&
+             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES && set.contain <= 1u &&
              set.midi_ch <= 16u;
     for (i = 0; ok && i < NP; i++)
         ok = set.v[i] <= PD[i].max;
@@ -521,8 +523,8 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept with SAVE, as the parameters are */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_MIDI, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "MIDI CH"};
+enum { OPT_INPUT, OPT_BIRDS, OPT_MIDI, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "MIDI CH"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -532,6 +534,7 @@ static void opt_text(uint32_t o, char *b)
     b[0] = 0;
     switch (o) {
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
+    case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
     default:
         if (set.midi_ch)
             int_text((int32_t)set.midi_ch, b, 0);
@@ -557,6 +560,12 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
             host_toggle();                   /* (it says what it does) */
         return;
+    case OPT_BIRDS:
+        if (set.contain == (e > 0))
+            return;
+        set.contain = (uint8_t)(e > 0);
+        params_apply();
+        break;
     default: {
         int32_t c = clamp((int32_t)set.midi_ch + (e > 0 ? 1 : -1), 0, 16);
         if (c == set.midi_ch)
@@ -767,7 +776,8 @@ static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const
                     continue;                 /* (a strand's end) */
                 j -= nb;
             }
-            cv_line(bx[i], by[i], bx[j], by[j], C_LINE);
+            if (!b[i].out && !b[j].out)
+                cv_line(bx[i], by[i], bx[j], by[j], C_LINE);
         }
     }
     for (i = 0; i < nb; i++)
@@ -781,6 +791,8 @@ static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const
     for (i = 0; i < nb; i++) {
         uint32_t q = order[i];
         int32_t r = 1 + (127 - b[q].depth) / 100;   /* radius 1 (far) .. 3 (near) */
+        if (b[q].out)
+            continue;                         /* (swooped out of the window: out of sight till it returns) */
         uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
         cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1,
                 gl[q] > 0.01f ? mix565(rest, C_WHITE, (uint32_t)(gl[q] * 255.0f)) : rest);
@@ -1079,6 +1091,7 @@ static void intro_draw(void)
                                                                                           * ripple's) */
         float lit = intro.t > 1.0f && w > 0.92f ? (w - 0.92f) * 12.5f : 0.0f;
         b[i].depth = (int8_t)(d * 127.0f);
+        b[i].out = 0;
         intro.gl[i] = lit > intro.gl[i] ? lit : intro.gl[i] * 0.94f;
     }
     for (band = 0; band < 3u; band++) {

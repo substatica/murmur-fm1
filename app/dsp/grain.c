@@ -156,6 +156,7 @@ void gr_defaults(gr_params_t *p)
     p->form = 0.0f;
     p->morph = 0.0f;
     p->motion = 0;
+    p->contain = 0;
     p->speed = 0.5f;
     p->scatter = 20.0f / 127.0f;              /* (app.c's default: a little spray) */
     p->size = 0.45f;
@@ -304,6 +305,7 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         F.morph = clamp01(p->morph);
         F.motion = p->motion <= FL_REV ? p->motion : FL_FLOCK;
         F.scatter = clamp01(p->scatter);
+        F.contain = p->contain;
         F.sweep_s = 20.0f / size_curve(clamp01(p->speed) * 1.07511f);   /* 20 s / 100^speed: 20 s .. 0.2 s */
     }
     if (++F.tick >= FL_EVERY) {
@@ -463,6 +465,7 @@ uint32_t gr_flock(gr_bird_t *b, uint32_t max)
         b[i].wx = (int16_t)((F.b[i].x < -1.0f ? -1.0f : F.b[i].x > 1.0f ? 1.0f : F.b[i].x) * 32767.0f);
         b[i].depth = (int8_t)((F.b[i].z < -1.0f ? -1.0f : F.b[i].z > 1.0f ? 1.0f : F.b[i].z) * 127.0f);
         b[i].level = level[i];
+        b[i].out = (uint8_t)fl_out(&F.b[i]);
         b[i].singing = level[i] != 0;
     }
     return i;

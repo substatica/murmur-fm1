@@ -149,9 +149,9 @@ static void test_flock(void)
     CHECK(n == GR_MAX_GRAINS, "%u birds", n);
     for (i = 0; i < n; i++) {
         double pos = a[i].pos / 65535.0;
-        outside += pos < 0.399 || pos > 0.601;
+        outside += !a[i].out && (pos < 0.399 || pos > 0.601);   /* (one swooped out is unseen and silent) */
     }
-    CHECK(outside == 0, "%u birds outside the window 0.4..0.6", outside);
+    CHECK(outside == 0, "%u birds in sight outside the window 0.4..0.6", outside);
     run(&p, 0.3, 1, 0.1, 0, &t);
     gr_flock(b, GR_MAX_GRAINS);
     for (i = 0; i < n; i++)
@@ -173,6 +173,37 @@ static void test_flock(void)
     for (i = 0, outside = 0; i < n; i++)
         outside += abs((int)a[i].pos - 32767) > 2;
     CHECK(outside == 0, "width 0: %u birds away from POSITION", outside);
+
+    {                                         /* BIRDS: INSIDE never out of the window; FREE may swoop out, but the
+                                               * grains go on (from the birds in sight) and most stay in sight */
+        uint32_t k, out_in = 0, out_free = 0, looks = 0;
+        gr_stats_t st;
+        p.width = 0.3f;
+        p.swirl = 1.0f;
+        for (k = 0; k < 2u; k++) {
+            uint32_t j;
+            p.contain = (uint8_t)(k == 0u);
+            gr_init(ring, RING_LOG2, 71 + k);
+            t = 0;
+            run(&p, 3.2, 1, 0.5, 0, &t);
+            for (j = 0; j < 200u; j++) {      /* 20 s */
+                run(&p, 0.1, 1, 0.1, 0, &t);
+                n = gr_flock(a, GR_MAX_GRAINS);
+                for (i = 0; i < n; i++) {
+                    if (k == 0u)
+                        out_in += a[i].out;
+                    else
+                        out_free += a[i].out, looks++;
+                }
+            }
+            gr_stats(&st);
+            CHECK(st.active > 0u, "BIRDS %s: no grains sounding", k ? "FREE" : "INSIDE");
+        }
+        CHECK(out_in == 0u, "BIRDS INSIDE: %u bird-looks out of the window", out_in);
+        CHECK(out_free * 5u < looks, "BIRDS FREE: out of sight too much (%u of %u)", out_free, looks);
+        printf("  flock FREE: out of sight %u of %u bird-looks\n", out_free, looks);
+        p.contain = 0;
+    }
 }
 
 /* FORM: the flock in 3D */
@@ -207,7 +238,7 @@ static void test_form(void)
         outside = 0;
         for (i = 0; i < n; i++) {
             double pos = a[i].pos / 65535.0;
-            outside += pos < 0.349 || pos > 0.651;
+            outside += !a[i].out && (pos < 0.349 || pos > 0.651);
             if (a[i].depth < dmin)
                 dmin = a[i].depth;
             if (a[i].depth > dmax)
@@ -259,7 +290,7 @@ static void test_morph(void)
             last = s;
         n = gr_flock(a, GR_MAX_GRAINS);
         for (i = 0; i < n; i++)
-            outside += a[i].pos < (uint16_t)(0.349 * 65535) || a[i].pos > (uint16_t)(0.651 * 65535);
+            outside += !a[i].out && (a[i].pos < (uint16_t)(0.349 * 65535) || a[i].pos > (uint16_t)(0.651 * 65535));
     }
     CHECK(__builtin_popcount(seen) >= 4, "MORPH: only formations %02x held in 30 s", seen);
     CHECK(changes >= 8u, "MORPH: only %u changes of formation in 30 s", changes);

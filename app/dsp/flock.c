@@ -7,9 +7,11 @@
  * (-1 left .. +1 right, scaled by SPREAD). Each new grain takes the next bird in turn: its x is where the grain
  * starts reading, its y the grain's pan. So the grains sound the flock's shape as it moves.
  *
- * The birds follow Reynolds' boids rules (cohesion, alignment, separation), plus what makes a murmuration rather
- * than a swarm: a wandering attractor the flock chases, a turning force around it so the flock wheels, a soft wall
- * at the window's edges, and a little noise. SWIRL scales the forces and the top speed: 0 freezes the flock where it
+ * The birds follow Reynolds' boids rules (cohesion, alignment, separation), each with its neighbours rather than
+ * the whole flock (so turns and thickenings ripple through it), plus what makes a murmuration rather than a swarm: a
+ * wandering attractor the flock chases, a turning force around it so the flock wheels, a minimum speed (they never
+ * hover), and a little noise. No walls: the flock may swoop out past the window's edges (or the stereo field's) and
+ * is drawn gently back; a bird out there is not drawn and gives no grains (flock_next takes the next one in). SWIRL scales the forces and the top speed: 0 freezes the flock where it
  * is (grains still come from its frozen shape), 1 is a fast, restless flock. Updated every FL_EVERY chunks.
  *
  * FORM: the flock in 3D. Turned up from 0 the birds are drawn from the free murmuration into a formation (the
@@ -31,6 +33,8 @@
 #define FL_ATTRACT 0.5f                          /* toward the wandering attractor */
 #define FL_SEP 0.05f                             /* away from close neighbours .. */
 #define FL_SEP_R2 0.12f                          /* .. closer than sqrt of this (about a sixth of the window) */
+#define FL_NEAR_R2 0.36f                         /* neighbours: closer than sqrt of this (0.6: a third of the window) */
+#define FL_OUT 1.0f                              /* past this (x or y) a bird is out of the window: unseen, silent */
 
 #define FL_SHAPES GR_FORMS                       /* SPHERE TORUS HELIX KNOT CUBE LISSAJOUS WAVE GYRO BLOOM VORTEX GALAXY */
 
@@ -52,6 +56,7 @@ static struct {
     uint8_t shape_now;                            /* the formation nearest now (0..FL_SHAPES-1), for the screen */
     uint8_t motion;                               /* MODE: FL_FLOCK, or a playhead: FL_FWD, FL_REV */
     float scatter;                                /* SCATTER (0..1): each grain's start drawn at random along the path */
+    uint8_t contain;                              /* OPTIONS' BIRDS: 1 INSIDE (kept in the window), 0 FREE (may fly out) */
     uint8_t s0, s1;                               /* the formation's two shapes and their mix, as last targeted */
     float sm;
     float off[FL_N], hgt[FL_N];                   /* FWD / REV: each bird's wandering offset round the playhead, height */
@@ -428,8 +433,8 @@ static void flock_step(float swirl)
         F.ph1 -= 6.2831853f;
     if (F.ph2 > 6.2831853f)
         F.ph2 -= 6.2831853f;
-    F.ax = 0.55f * fl_sin(F.ph1);
-    F.ay = 0.45f * fl_sin(F.ph2);
+    F.ax = 0.65f * fl_sin(F.ph1);                  /* (wide: the flock sweeps to the edges, now and then out past them) */
+    F.ay = 0.5f * fl_sin(F.ph2);
     F.turn += (fl_sin(F.ph1 * 0.5f + F.ph2) - F.turn) * dt * 0.2f;
     for (i = 0; i < FL_N; i++) {
         cx += F.b[i].x;
@@ -443,12 +448,9 @@ static void flock_step(float swirl)
     mvy *= 1.0f / FL_N;
     for (i = 0; i < FL_N; i++) {
         bird_t *b = &F.b[i];
-        float fx, fy, dx = b->x - F.ax, dy = b->y - F.ay, sp;
-        fx = (cx - b->x) * FL_COHESION + (mvx - b->vx) * FL_ALIGN + (F.ax - b->x) * FL_ATTRACT;
-        fy = (cy - b->y) * FL_COHESION + (mvy - b->vy) * FL_ALIGN + (F.ay - b->y) * FL_ATTRACT;
-        fx += -dy * 2.2f * F.turn;                /* wheel around the attractor */
-        fy += dx * 2.2f * F.turn;
-        for (j = 0; j < FL_N; j++) {              /* separation: push off close neighbours */
+        float fx, fy, dx = b->x - F.ax, dy = b->y - F.ay, sp, nx = 0.0f, ny = 0.0f, nvx = 0.0f, nvy = 0.0f, nn = 0.0f;
+        float sx = 0.0f, sy = 0.0f, lo = F.contain ? 0.7f : 0.85f, kw = F.contain ? 14.0f : 18.0f;
+        for (j = 0; j < FL_N; j++) {              /* its neighbours: separation, and where they are and go */
             float qx, qy, d2;
             if (j == i)
                 continue;
@@ -457,18 +459,41 @@ static void flock_step(float swirl)
             d2 = qx * qx + qy * qy;
             if (d2 < FL_SEP_R2) {
                 float s = FL_SEP / (d2 + 0.01f);
-                fx += qx * s;
-                fy += qy * s;
+                sx += qx * s;
+                sy += qy * s;
+            }
+            if (d2 < FL_NEAR_R2) {
+                nx += F.b[j].x;
+                ny += F.b[j].y;
+                nvx += F.b[j].vx;
+                nvy += F.b[j].vy;
+                nn += 1.0f;
             }
         }
-        if (b->x > 0.92f)                         /* soft walls: the window's edges and the stereo field's */
-            fx -= (b->x - 0.92f) * 40.0f;
-        else if (b->x < -0.92f)
-            fx -= (b->x + 0.92f) * 40.0f;
-        if (b->y > 0.92f)
-            fy -= (b->y - 0.92f) * 40.0f;
-        else if (b->y < -0.92f)
-            fy -= (b->y + 0.92f) * 40.0f;
+        if (nn > 0.0f) {                          /* with its neighbours (and a little the whole flock) */
+            float inv = 1.0f / nn;
+            fx = (nx * inv - b->x) * FL_COHESION + (nvx * inv - b->vx) * FL_ALIGN;
+            fy = (ny * inv - b->y) * FL_COHESION + (nvy * inv - b->vy) * FL_ALIGN;
+        } else {                                  /* a stray: back toward the flock */
+            fx = (cx - b->x) * FL_COHESION * 2.0f + (mvx - b->vx) * FL_ALIGN * 0.5f;
+            fy = (cy - b->y) * FL_COHESION * 2.0f + (mvy - b->vy) * FL_ALIGN * 0.5f;
+        }
+        fx += sx;
+        fy += sy;
+        fx += (cx - b->x) * FL_COHESION * 0.3f + (F.ax - b->x) * FL_ATTRACT;
+        fy += (cy - b->y) * FL_COHESION * 0.3f + (F.ay - b->y) * FL_ATTRACT;
+        fx += -dy * 2.2f * F.turn;                /* wheel around the attractor */
+        fy += dx * 2.2f * F.turn;
+        /* the edges: FREE, out past one, drawn gently back (they swoop out of sight and return); INSIDE, turned
+         * smoothly back from 0.7 on, so they curve away before the edge. Never a wall, never a bounce */
+        if (b->x > lo)
+            fx -= (b->x - lo) * kw;
+        else if (b->x < -lo)
+            fx -= (b->x + lo) * kw;
+        if (b->y > lo)
+            fy -= (b->y - lo) * kw;
+        else if (b->y < -lo)
+            fy -= (b->y + lo) * kw;
         fx += fl_rand() * 3.0f;
         fy += fl_rand() * 3.0f;
         b->vx += fx * k * dt;
@@ -477,6 +502,9 @@ static void flock_step(float swirl)
         if (sp > vmax) {
             b->vx *= vmax / sp;
             b->vy *= vmax / sp;
+        } else if (F.strength < 0.5f && sp < 0.45f * vmax && sp > 1e-6f) {   /* free: always flying, never hovering */
+            b->vx *= 0.45f * vmax / sp;
+            b->vy *= 0.45f * vmax / sp;
         }
         b->x += b->vx * dt;
         b->y += b->vy * dt;
@@ -490,11 +518,22 @@ static void flock_step(float swirl)
         } else {
             b->z *= 0.95f;                        /* (free again: back to flat) */
         }
-        if (b->x > 1.0f) b->x = 1.0f, b->vx = -b->vx * 0.5f;
-        if (b->x < -1.0f) b->x = -1.0f, b->vx = -b->vx * 0.5f;
-        if (b->y > 1.0f) b->y = 1.0f, b->vy = -b->vy * 0.5f;
-        if (b->y < -1.0f) b->y = -1.0f, b->vy = -b->vy * 0.5f;
+        {                                         /* the limit (FREE: far out, never reached in practice; INSIDE: the
+                                                   * window): held there, sliding along it, its outward speed dropped
+                                                   * (not turned round: no bounce) */
+            float lim = F.contain ? 1.0f : 1.8f;
+            if (b->x > lim) b->x = lim, b->vx = b->vx > 0.0f ? 0.0f : b->vx;
+            if (b->x < -lim) b->x = -lim, b->vx = b->vx < 0.0f ? 0.0f : b->vx;
+            if (b->y > lim) b->y = lim, b->vy = b->vy > 0.0f ? 0.0f : b->vy;
+            if (b->y < -lim) b->y = -lim, b->vy = b->vy < 0.0f ? 0.0f : b->vy;
+        }
     }
+}
+
+/* out of the window (FREE: swooped out past an edge): not drawn, no grains */
+static int fl_out(const bird_t *b)
+{
+    return b->x > FL_OUT || b->x < -FL_OUT || b->y > FL_OUT || b->y < -FL_OUT;
 }
 
 /* a bird's place in the buffer: 0 = newest .. 1 = oldest */
@@ -514,7 +553,9 @@ static float flock_gain(const bird_t *b)
 /* cloud_dsp.c's CL_FLOCK_NEXT: the next bird in turn gives the new grain in slot `slot` its position, pan and level */
 static void flock_next(int32_t *pos, int32_t *pan, int32_t *gain, uint32_t slot)
 {
-    uint32_t i = F.next++ % FL_N;
+    uint32_t i = F.next++ % FL_N, k;
+    for (k = 1; k < FL_N && fl_out(&F.b[i]); k++) /* (a bird out of the window gives no grain: the next one in does) */
+        i = F.next++ % FL_N;
     bird_t g = F.b[i];                            /* (a copy: SCATTER moves the grain, not the bird) */
     const bird_t *b = &g;
     float y, sc = F.scatter;
