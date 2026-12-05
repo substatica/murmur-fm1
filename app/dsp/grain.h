@@ -21,12 +21,11 @@ typedef struct {
     float swirl;      /* 0..1: the flock's energy: 0 still, 1 fast and restless (flock.c) */
     float form;       /* 0..1: the flock in 3D: 0 free; up to 1/8 drawn into a formation; then SPHERE, TORUS, HELIX,
                        * KNOT, CUBE, LISSAJOUS, morphing, tumbling (flock.c) */
-    uint8_t motion;   /* where the grains start: 0 FLOCK (the murmuration; FORM and MORPH apply), 1 FORWARD, 2 REVERSE (a
-                       * playhead sweeping the window, SWIRL its scatter) */
-    float speed;      /* 0..1: FORWARD / REVERSE, one sweep of the window: 20 s .. 0.2 s (exponential) */
-    float scatter;    /* 0..1: each grain's start drawn at random along the path, fresh every grain: FWD / REV up to
-                       * half the window round its bird (a random pan too), a formation up to half its path, the free
-                       * murmuration a nudge (flock.c flock_next) */
+    uint8_t motion;   /* 0 MURMUR (the flock; FORM and MORPH apply); 1 FORWARD, 2 REVERSE: plain granular, grains from
+                       * all over the window, playing forwards / backwards (SWIRL: the birds' drift) */
+    float scatter;    /* 0..1: how random each grain's start is, drawn fresh every grain: FWD / REV from the birds' even
+                       * spread (0) to anywhere in the window (1), the pan likewise; a formation up to half its path
+                       * from its bird; the free murmuration a nudge (flock.c flock_next) */
     float morph;      /* 0..1: 0 off (FORM rules); above, the flock wanders between the formations and the free
                        * flock by itself, at random: holds ~12 s .. ~1 s, glides ~6 s .. ~1 s (flock.c) */
     float size;       /* 0..1: grain length, 10 ms .. 0.73 s, exponential */
@@ -91,8 +90,6 @@ uint32_t gr_flock(gr_bird_t *b, uint32_t max);
 /* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. 5 LISSAJOUS, and how
  * strongly it holds (0: the free flock .. 1) */
 uint32_t gr_form(float *strength);
-/* FORWARD / REVERSE: the playhead's place in the buffer, 0 = newest .. 65535 = oldest (as gr_bird_t.pos); -1 in FLOCK */
-int32_t gr_playhead(void);
 /* the ring's samples between ago_lo and ago_hi samples behind the head: min and max (for drawing the buffer) */
 void gr_span(uint32_t ago_lo, uint32_t ago_hi, int16_t *mn, int16_t *mx);
 /* the parameters' defaults */

@@ -41,6 +41,8 @@
  * morph; window then only sets the levelling's allowance for overlapping fades.
  * With CL_GRAIN_RATIO(ratio), each grain takes its own speed from the includer (DETUNE), used for its reading, its
  * size cap (not past the newest sample) and how far back it starts.
+ * With CL_GRAIN_REV(), a grain the includer marks plays backwards: its span read from end to start, the span a
+ * grain's worth further back so it is all recorded when the grain starts.
  * With CL_RETUNE, sounding grains follow P->ratio as it changes (a pitch glide), each keeping its own detune and
  * held under the speed that would read past the newest sample before it ends.
  * And every 64-bit multiply goes through CL_MULS / CL_MULU (signed / unsigned), which the includer may point at
@@ -113,6 +115,10 @@ typedef struct {
     uint32_t det;                                     /* (murmur) its speed against P->ratio when it started, Q16: its
                                                        * own detune, kept when the pitch glides */
 #endif
+#ifdef CL_GRAIN_REV
+    uint8_t rev;                                      /* (murmur) played backwards: from first + span down to first */
+    uint32_t span;                                    /* .. the recording's samples it covers */
+#endif
 } cl_grain_t;
 typedef struct {
     cl_grain_t g[CL_NG];
@@ -183,6 +189,12 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
         if (!g->on)
             continue;
         inc = (uint32_t)(CL_MULU(P->ratio, g->det) >> 16) / dn;
+#ifdef CL_GRAIN_REV
+        if (g->rev) {                             /* (backwards: away from the head, nothing to cap) */
+            g->inc = inc;
+            continue;
+        }
+#endif
         left = (0x80000000u - g->eph) / (g->einc ? g->einc : 1u) + 1u;   /* output samples it has left */
         ahead = (head - (g->first + (g->ph >> 16)) - 2u) & mask;          /* ring samples to the head (2: the read
                                                                            * and the one interpolated with it) */
@@ -240,6 +252,15 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
             eaten = (int64_t)((CL_MULU((uint32_t)gs8, ratio) >> 8) / dn);   /* Q16, of the recording's samples */
             av = ((int64_t)(mask + 1u) << 16) - eaten - (int64_t)(((uint64_t)(uint32_t)gs8 << 8) / dn);
             g->first = (head - (n - t) / dn - (uint32_t)(((CL_MULS(av, CL_POS) >> 16) + eaten) >> 16)) & mask;
+#ifdef CL_GRAIN_REV
+            /* (murmur) backwards: from the end of its span down to its start. The forward grain reaches its span's
+             * end only as it ends, the head having moved on meanwhile; this one reads it first, so the span starts a
+             * grain's worth of recording further back (all of it written already) */
+            g->rev = (uint8_t)(CL_GRAIN_REV() != 0);
+            g->span = (uint32_t)(eaten >> 16);
+            if (g->rev)
+                g->first = (g->first - (uint32_t)(gs8 >> 8) / dn - 2u) & mask;
+#endif
 #undef CL_POS
             g->pre = (uint8_t)t;
             g->ph = 0;
@@ -325,9 +346,18 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
                 g->on = 0;
                 break;
             }
+#ifdef CL_GRAIN_REV
+            if (g->rev) {                             /* (murmur) backwards: the span read from its end down */
+                k = g->first + g->span - (ph >> 16);
+                a = CL_RD(ring, k & mask);
+                b = CL_RD(ring, (k - 1u) & mask);
+            } else
+#endif
+            {
             k = g->first + (ph >> 16) + CL_READ_OFS;
             a = CL_RD(ring, k & mask);
             b = CL_RD(ring, (k + 1u) & mask);
+            }
             s = a + (((b - a) * (int32_t)((ph & 65535u) >> 1)) >> 15);
             s = (s * e) >> 15;
             l[t] += (s * g->gl) >> 15;

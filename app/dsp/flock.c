@@ -52,8 +52,6 @@ static struct {
     uint8_t s0, s1;                               /* the formation's two shapes and their mix, as last targeted */
     float sm;
     float off[FL_N], hgt[FL_N];                   /* FWD / REV: each bird's wandering offset round the playhead, height */
-    float sweep_s;                                /* SPEED: one sweep of the window, seconds */
-    float play_x;                                 /* the playhead, -1 (newest edge) .. +1 (oldest) */
     float strength;                               /* how far the birds are held to the formation (0 free .. 1) */
     float rot[3], flow;                           /* the formation's three rotation angles, its flow along the curve */
     uint8_t of_slot[FL_N];                        /* the bird each grain slot was started from */
@@ -109,8 +107,6 @@ static void flock_init(uint32_t seed)
     F.auto_hold_for = 2.0f;
     F.shape_now = 0;
     F.motion = 0;
-    F.sweep_s = 2.0f;
-    F.play_x = 1.0f;
     F.scatter = 0.0f;
     F.s0 = F.s1 = 0;
     F.sm = 0.0f;
@@ -294,43 +290,34 @@ static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
         fl_point(s0, s1, m, (float)i, rot, t[i]);
 }
 
-/* MODE FWD / REV: plain scanning granular. A playhead sweeps the window, FORWARD from its oldest edge to its newest
- * (then round again), REVERSE the other way, one sweep in SPEED's seconds; the birds ride it, each at its own home
- * spread evenly across a range round it (SWIRL the range: 0 a tight playhead .. the whole window either side) and up
- * the stereo field, wandering round that home. Flat, full level: no formation. Each grain still plays forwards; only
- * where they start moves (and SCATTER, flock_next, throws each one further along the path, at random) */
+/* MODE FWD / REV: plain granular. The grains come from all over the window, FWD's playing forwards, REV's backwards
+ * (grain.c CL_GRAIN_REV). The birds sit at homes spread evenly across the whole window (a shuffled order, so the
+ * grains, taking the birds in turn, cover it without sweeping across it) and up the stereo field, drifting round
+ * them (SWIRL: how far, 0 still .. about a bird's spacing either side). SCATTER (flock_next) then moves each grain's
+ * start toward a random point of the window: 0 the birds' even spread, 1 wholly random. Flat, full level: no
+ * formation, FORM and MORPH unused */
 #define FL_FLOCK 0
 #define FL_FWD 1
 #define FL_REV 2
 static void fl_motion_step(float swirl, float dt)
 {
     uint32_t i;
-    float dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f), sc = 0.05f + 0.95f * swirl;
-    F.play_x += F.motion == FL_FWD ? -dx : dx;    /* (x: -1 newest .. +1 oldest; forward plays toward the newest) */
-    if (F.play_x < -1.0f)
-        F.play_x += 2.0f;
-    if (F.play_x > 1.0f)
-        F.play_x -= 2.0f;
+    float range = 2.0f / (float)FL_N * (0.15f + 0.85f * swirl) * 1.5f;   /* the drift's reach (x: the window is 2) */
     F.strength = 0.0f;
     for (i = 0; i < FL_N; i++) {
         bird_t *b = &F.b[i];
-        /* each bird has its own home, spread evenly across the range (-1 .. 1) and up the stereo field, and wanders
-         * round it (a random walk, held to +-0.35 of the range): spread across the whole range, never bunched */
-        float home = ((float)i / (float)(FL_N - 1) - 0.5f) * 2.0f;
-        float hy = (float)((i * 7u) % FL_N) / (float)(FL_N - 1) * 2.0f - 1.0f, x, o;
-        F.off[i] += fl_rand() * 4.0f * dt - F.off[i] * 0.5f * dt;
-        F.hgt[i] += fl_rand() * 4.0f * dt - F.hgt[i] * 0.5f * dt;
-        F.off[i] = F.off[i] < -0.35f ? -0.35f : F.off[i] > 0.35f ? 0.35f : F.off[i];
-        F.hgt[i] = F.hgt[i] < -0.35f ? -0.35f : F.hgt[i] > 0.35f ? 0.35f : F.hgt[i];
-        o = home + F.off[i];
-        o = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
-        x = F.play_x + o * sc;
-        while (x > 1.0f)                          /* round the window, as the playhead */
-            x -= 2.0f;
-        while (x < -1.0f)
-            x += 2.0f;
-        b->x = x;
-        o = hy + F.hgt[i];
+        float hx = ((float)((i * 7u) % FL_N) + 0.5f) / (float)FL_N * 2.0f - 1.0f;    /* (7, 11: prime to 24, so */
+        float hy = ((float)((i * 11u) % FL_N) + 0.5f) / (float)FL_N * 2.0f - 1.0f;   /* every home is a different one) */
+        float o;
+        if (swirl > 0.001f) {                     /* the drift: a random walk, held to +-1 of the reach */
+            F.off[i] += fl_rand() * 3.0f * dt - F.off[i] * 0.4f * dt;
+            F.hgt[i] += fl_rand() * 3.0f * dt - F.hgt[i] * 0.4f * dt;
+            F.off[i] = F.off[i] < -1.0f ? -1.0f : F.off[i] > 1.0f ? 1.0f : F.off[i];
+            F.hgt[i] = F.hgt[i] < -1.0f ? -1.0f : F.hgt[i] > 1.0f ? 1.0f : F.hgt[i];
+        }
+        o = hx + F.off[i] * range;
+        b->x = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
+        o = hy + F.hgt[i] * range;
         b->y = o < -1.0f ? -1.0f : o > 1.0f ? 1.0f : o;
         b->z = 0.0f;
         b->vx = b->vy = 0.0f;
@@ -474,13 +461,9 @@ static void flock_next(int32_t *pos, int32_t *pan, int32_t *gain, uint32_t slot)
     float y, sc = F.scatter;
     /* SCATTER: this grain's start drawn at random along the path, fresh for every grain, so no pattern repeats */
     if (sc > 0.001f) {
-        if (F.motion != FL_FLOCK) {               /* FWD / REV: along the travel, up to half the window either side
-                                                   * of the bird, and a pan anywhere toward a random one */
-            g.x += fl_rand() * 2.0f * sc;
-            while (g.x > 1.0f)
-                g.x -= 2.0f;
-            while (g.x < -1.0f)
-                g.x += 2.0f;
+        if (F.motion != FL_FLOCK) {               /* FWD / REV: from the bird's place toward a random one anywhere in
+                                                   * the window, and its pan toward a random one: 1 wholly random */
+            g.x += (fl_rand() * 2.0f - g.x) * sc;
             g.y += (fl_rand() * 2.0f - g.y) * sc;
         } else if (F.strength > 0.01f) {          /* a formation: a point along its own path near the bird's, up to
                                                    * half the path away (the coil, the knot, the strand ...) */

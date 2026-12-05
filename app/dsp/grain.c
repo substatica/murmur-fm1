@@ -32,6 +32,7 @@ static uint8_t cl_cap = CL_NG;
 #define CL_RETUNE                       /* sounding grains follow the pitch as it glides (cloud_dsp.c) */
 static uint32_t detune_ratio(uint32_t ratio);
 #define CL_GRAIN_RATIO(r) detune_ratio(r)   /* each grain's own speed: DETUNE */
+#define CL_GRAIN_REV() (F.motion == FL_REV)   /* MODE REV: every grain played backwards (cloud_dsp.c) */
 #include "cloud_dsp.c"
 #include "reverb.c"                     /* Clouds' reverb (MIT), ported to C */
 
@@ -156,7 +157,6 @@ void gr_defaults(gr_params_t *p)
     p->form = 0.0f;
     p->morph = 0.0f;
     p->motion = 0;
-    p->speed = 0.5f;
     p->scatter = 0.0f;
     p->size = 0.45f;
     p->pitch = 0.0f;
@@ -304,7 +304,6 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         F.morph = clamp01(p->morph);
         F.motion = p->motion <= FL_REV ? p->motion : FL_FLOCK;
         F.scatter = clamp01(p->scatter);
-        F.sweep_s = 20.0f / size_curve(clamp01(p->speed) * 1.07511f);   /* 20 s / 100^speed: 20 s .. 0.2 s */
     }
     if (++F.tick >= FL_EVERY) {
         F.tick = 0;
@@ -410,15 +409,6 @@ void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t 
             p = &once;
         }
     }
-}
-
-int32_t gr_playhead(void)
-{
-    bird_t b;
-    if (F.motion == FL_FLOCK)
-        return -1;
-    b.x = F.play_x;
-    return (int32_t)(flock_pos(&b) * 65535.0f);
 }
 
 uint32_t gr_form(float *strength)

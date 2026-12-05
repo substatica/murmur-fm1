@@ -109,18 +109,15 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   pan, and **depth its level** (near 1.0, far 0.6), so a turning shape brings grains forward and back. FORM 0 is
   the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer, and joins the
   curves' birds (torus, helix strands, knot, Lissajous) with faint lines.
-- **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here), or **FWD** / **REV**,
-  plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
-  the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds ride it at small offsets, SWIRL now their
-  scatter round it (0 a tight playhead, up to half the window either side), their heights spread evenly for varied
-  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The birds riding it show
-  the playhead (no line is drawn).
-- **SCATTER** (FLOCK K4): each grain's start drawn at random along the path, fresh for every grain, so no pattern
-  repeats. FWD/REV: up to half the window either side of its bird along the travel, with a pan drawn toward a random
-  one. A formation: a point along its own path near the bird's (up to half the path away: further along the coil,
-  the knot, the strand), turned and projected as the birds are. The free murmuration: a nudge round the bird. 0 is
-  as before. In FWD/REV the birds also wander round the playhead (random walks, SWIRL the range) instead of sitting
-  in a fixed line.
+- **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here; greyed otherwise), or
+  **FWD** / **REV**, plain granular: grains from all over the window, FWD's playing forwards, **REV's played
+  backwards** (`CL_GRAIN_REV`: the span read end to start, starting a grain's worth further back so it is all
+  recorded). The birds sit at homes spread evenly across the window (a shuffled order: covering it without sweeping)
+  and up the stereo field, drifting round them by SWIRL; flat, full level.
+- **SCATTER** (FLOCK K4): how random each grain's start is, drawn fresh for every grain. FWD/REV: from the birds'
+  even spread (0) toward a random point anywhere in the window (100 %), the pan likewise. A formation: a point along
+  its own path near the bird's (up to half the path away: further along the coil, the knot, the strand), turned and
+  projected as the birds are. The free murmuration: a nudge round the bird. 0 is as before.
 - **MORPH**: the flock wanders between the formations and the free flock by itself. It picks any other state at
   random, glides straight there (eased in and out, not through the formations between, as FORM's knob does), holds
   it, then picks again. Turned up, the holds shorten from ~12 s to ~1 s and the glides from ~6 s to ~1 s (each hold
@@ -150,7 +147,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 2. A fix to the grain cap: with the cap below the compiled maximum, the free slots it withheld were counted as
    sounding grains, so the scheduler thought the target was met and started none. Found by `tests/grain_test.c`.
 3. `CL_FADES`: the grain envelope above, in place of the window's slab-to-bell morph. Then `CL_GRAIN_RATIO`
-   (DETUNE), `CL_RETUNE` (sounding grains follow the pitch glide) and a level argument to `CL_FLOCK_NEXT` (FORM's
+   (DETUNE), `CL_RETUNE` (sounding grains follow the pitch glide), `CL_GRAIN_REV` (reversed grains) and a level
+   argument to `CL_FLOCK_NEXT` (FORM's
    depth).
 4. `CL_MULS` / `CL_MULU`: every 64-bit multiply through `noinline` helpers, and the levelling in float, for the
    FM-1's CPU fault (felucca-bsp docs/CPU.md).
@@ -160,7 +158,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD, SCATTER), **MOTION** (MODE, SPEED, FORM, MORPH), **OUT** (FDBK, MIX, QUAL), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
+| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD, SCATTER), **MOTION** (MODE, FORM, MORPH), **OUT** (FDBK, MIX, QUAL), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
 | ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION, GLO → OUT, FX → FX (again: DELAY). The current page's shortcut is lit |
 | ALGO encoder | POSITION, on any page |
 | PRESET encoder | SWIRL, on any page |
@@ -170,7 +168,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys; CC 20–46 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
+| MIDI | notes as keys; CC 20–45 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the record head, the window shaded, the birds as dots, lit while a grain from

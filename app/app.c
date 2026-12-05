@@ -10,15 +10,15 @@
  * Controls
  *   K1..K4      the page's four parameters
  *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, MOTION, OUT, FX, DELAY); MOTION's MODE
- *               MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between them) or a FWD / REV
- *               playhead (SPEED its sweep; flock.c)
+ *               MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between them) or FWD / REV
+ *               (grains from all over the window, played forwards / backwards; flock.c)
  *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, OUT, FX (FX again: DELAY, and back)
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
- *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
+ *   MIDI        notes as the keys; CC 20..45 the parameters in page order; CC 64 (sustain) FREEZE
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -33,7 +33,7 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
-       P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE,
+       P_FORM, P_MORPH, P_FDBK, P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE,
        P_DMIX, NP };
 static const struct {
     const char *name;
@@ -42,7 +42,7 @@ static const struct {
     {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
     {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76}, {"SCATTER", 127, 0},
-    {"MODE", 2, 0}, {"SPEED", 127, 64}, {"FORM", 127, 0}, {"MORPH", 127, 0},
+    {"MODE", 2, 0}, {"FORM", 127, 0}, {"MORPH", 127, 0},
     {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
@@ -55,12 +55,12 @@ static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION",
 static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
                                         {P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
-                                        {P_MODE, P_SPEED, P_FORM, P_MORPH},
+                                        {P_MODE, P_FORM, P_MORPH, NONE},
                                         {P_FDBK, P_MIX, P_QUAL, NONE},
                                         {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                         {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D37u                /* "MRM7" (MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
+#define SET_MAGIC 0x4D524D38u                /* "MRM8" (MRM7: SPEED; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
                                               * another magic (or a bad value)
                                               * loads the defaults */
 typedef struct {
@@ -97,7 +97,6 @@ static void params_apply(void)
     p.form = v01(P_FORM);
     p.morph = v01(P_MORPH);
     p.motion = set.v[P_MODE];
-    p.speed = v01(P_SPEED);
     p.scatter = v01(P_SCATTER);
     p.spread = v01(P_SPREAD);
     p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
@@ -322,33 +321,34 @@ static void value_text(uint32_t p, char *b)
             num1_text(0.6f + 11.4f * (1.0f - (float)v / 127.0f), b, "s");
         break;
     case P_SWIRL:                            /* MURMUR: one turn of the formation (flock.c: 0.9 x SWIRL radians a
-                                              * second); FWD / REV: the grains' scatter round the playhead, +- seconds
-                                              * of the buffer (flock.c fl_motion_step: 0.03 .. 0.5 of the half window) */
-        if (set.v[P_MODE]) {                 /* the birds' range round the playhead, as a share of the window either
-                                              * side (flock.c: 0.05 .. 1 of the half window: +-2 .. +-50 %) */
-            text_cat(b, "+-");
-            int_text((int32_t)((0.05f + 0.95f * (float)v / 127.0f) * 50.0f + 0.5f), b + 2, 0);
-            text_cat(b, "%");
-        } else if (v == 0u)
+                                              * second); FWD / REV: how far the birds drift round their homes, either
+                                              * side, as a share of the window (flock.c fl_motion_step) */
+        if (v == 0u)
             text_cat(b, "STILL");
-        else
+        else if (set.v[P_MODE]) {
+            text_cat(b, "+-");
+            int_text((int32_t)((0.15f + 0.85f * (float)v / 127.0f) * 1.5f / (float)GR_MAX_GRAINS * 100.0f + 0.5f),
+                     b + 2, 0);
+            text_cat(b, "%");
+        } else
             num1_text(6.2831853f / (0.9f * (float)v / 127.0f), b, "s");
         break;
     case P_MODE:                             /* MURMUR, FWD, REV */
         text_cat(b, MODE_NAME[v < 3u ? v : 0u]);
         break;
-    case P_SPEED:                            /* FWD / REV: one sweep of the window, 20 s / 100^speed */
-        num1_text(20.0f / fm_powf(100.0f, (float)v / 127.0f), b, "s");
-        break;
-    case P_SCATTER: {                        /* how far a grain's start may be thrown, either side (flock.c
-                                              * flock_next): FWD / REV up to half the window (+-50 %), the free flock a
-                                              * quarter, a formation up to half its path */
+    case P_SCATTER: {                        /* (flock.c flock_next) FWD / REV: how random the grains' starts are,
+                                              * 0 the birds' even spread .. 100 % anywhere in the window; a formation:
+                                              * up to half its path either side; the free flock: up to a quarter of
+                                              * the window either side */
         float s = (float)v / 127.0f;
         if (v == 0u)
             text_cat(b, "OFF");
-        else {
+        else if (set.v[P_MODE]) {
+            int_text((int32_t)(s * 100.0f + 0.5f), b, 0);
+            text_cat(b, "%");
+        } else {
             text_cat(b, "+-");
-            int_text((int32_t)(s * (set.v[P_MODE] || set.v[P_FORM] ? 50.0f : 25.0f) + 0.5f), b + 2, 0);
+            int_text((int32_t)(s * (set.v[P_FORM] ? 50.0f : 25.0f) + 0.5f), b + 2, 0);
             text_cat(b, "%");
         }
         break;
@@ -400,11 +400,11 @@ void app_say(const char *a, const char *b)
     }
 }
 
-/* a parameter that does nothing in this MODE: FORM and MORPH in FWD / REV (the flock's), SPEED in MURMUR (the
- * playhead's). Its knob is ignored and the screen greys it; MIDI may still set it, for when the MODE changes */
+/* a parameter that does nothing in this MODE: FORM and MORPH in FWD / REV (the flock's formations). Its knob is
+ * ignored and the screen greys it; MIDI may still set it, for when the MODE changes */
 static int param_off(uint32_t p)
 {
-    return set.v[P_MODE] ? p == P_FORM || p == P_MORPH : p == P_SPEED;
+    return set.v[P_MODE] && (p == P_FORM || p == P_MORPH);
 }
 
 static void param_step(uint32_t p, int32_t e)

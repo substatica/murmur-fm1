@@ -272,104 +272,109 @@ static void test_morph(void)
     CHECK(st == 0.0f, "MORPH off, FORM 0: strength %f", st);
 }
 
-/* MODE FORWARD / REVERSE: a playhead sweeps the window, the grains start round it */
+/* MODE FWD / REV: plain granular, grains from all over the window, FWD's playing forwards, REV's backwards */
 static void test_motion(void)
 {
     gr_params_t p;
     gr_bird_t a[GR_MAX_GRAINS];
     gr_stats_t s;
-    uint32_t t = 0, k, i, n, outside = 0, wraps = 0, steps_right = 0, steps;
-    int32_t ph, last;
+    uint32_t t = 0, k, i, n, lo, hi, flat;
     float st;
     for (k = 1; k <= 2u; k++) {
         gr_defaults(&p);
         p.position = 0.5f;
         p.width = 0.4f;
-        p.swirl = 0.0f;                       /* a tight playhead */
         p.motion = (uint8_t)k;
-        p.speed = 0.5f;                       /* a sweep in 2 s */
         p.morph = 1.0f;                       /* (MORPH must not apply here) */
         p.form = 0.5f;                        /* (nor FORM) */
         p.density = 0.9f;
         gr_init(ring, RING_LOG2, 71 + k);
         t = 0;
         run(&p, 3.5, 1, 0.5, 0, &t);
-        last = gr_playhead();
-        CHECK(last >= 0, "motion %u: no playhead", k);
-        steps = steps_right = 0;
-        for (i = 0; i < 40u; i++) {           /* 4 s: two sweeps */
-            run(&p, 0.1, 1, 0.05, 0, &t);
-            ph = gr_playhead();
-            if ((ph > last ? ph - last : last - ph) > 65535 / 3)
-                wraps++;                      /* round from one edge to the other */
-            else {
-                steps++;
-                steps_right += k == 1u ? ph < last : ph > last;   /* forward: toward the newest (pos falling) */
-            }
-            last = ph;
-            n = gr_flock(a, GR_MAX_GRAINS);
-            for (uint32_t b = 0; b < n; b++)
-                outside += a[b].pos < (uint16_t)(0.299 * 65535) || a[b].pos > (uint16_t)(0.701 * 65535) ||
-                           a[b].depth != 0;
-            if (i == 20u) {
-                for (uint32_t b = 1; b < n; b++)   /* tight: every bird at the playhead (within a few %) */
-                    outside += abs((int)a[b].pos - (int)a[0].pos) > 3000 && abs((int)a[b].pos - (int)a[0].pos) < 20000;
-            }
+        n = gr_flock(a, GR_MAX_GRAINS);
+        lo = 65535;
+        hi = 0;
+        flat = 0;
+        for (i = 0; i < n; i++) {
+            lo = a[i].pos < lo ? a[i].pos : lo;
+            hi = a[i].pos > hi ? a[i].pos : hi;
+            flat += a[i].depth == 0;
         }
-        CHECK(steps_right == steps && steps > 30u, "motion %u: %u of %u steps the right way", k, steps_right, steps);
+        /* the window 0.3 .. 0.7: the birds spread over (nearly) all of it */
+        CHECK(lo < (uint32_t)(0.34 * 65535) && hi > (uint32_t)(0.66 * 65535) && hi <= (uint32_t)(0.701 * 65535) &&
+                  lo >= (uint32_t)(0.299 * 65535),
+              "motion %u: birds over %.3f .. %.3f of the buffer (the window 0.3 .. 0.7)", k, lo / 65535.0, hi / 65535.0);
+        CHECK(flat == n, "motion %u: %u birds with depth", k, n - flat);
         gr_form(&st);
         CHECK(st == 0.0f, "motion %u: a formation held (%f)", k, st);
         gr_stats(&s);
         CHECK(s.active > 0u, "motion %u: no grains", k);
     }
-    CHECK(wraps >= 2u, "motion: the playhead never went round (%u)", wraps);
-    CHECK(outside == 0u, "motion: %u birds off the playhead or the window", outside);
-    gr_defaults(&p);                          /* FLOCK again: no playhead */
-    run(&p, 0.1, 1, 0.05, 0, &t);
-    CHECK(gr_playhead() == -1, "FLOCK: a playhead");
 }
 
-/* SCATTER: FWD with a tight playhead, where the sounding grains read: a cluster at 0, spread along the window at 1 */
-static uint32_t grain_spread(float scatter, float form, uint8_t motion)
+/* REV plays each grain backwards: one grain on a frozen rising ramp, louder along it forwards, quieter backwards */
+static double ramp_slope(uint8_t motion)
+{
+    static int32_t in[512], out[2u * 8192u];
+    gr_params_t p;
+    uint32_t i, t, g = (uint32_t)(441.0 * pow(72.5, 0.5));
+    double early = 0.0, late = 0.0;
+    gr_defaults(&p);
+    p.density = 0.5f;                         /* (no grains of their own) */
+    p.mix = 1.0f;
+    p.size = 0.5f;
+    p.fade_in = p.fade_out = 0.02f;
+    p.curve = 0.0f;
+    p.position = 0.5f;
+    p.width = 0.0f;
+    p.motion = motion;
+    gr_init(ring, RING_LOG2, 83);
+    for (t = 0; t < 3u * SR; t += 256u) {     /* a ramp, rising over the three seconds */
+        for (i = 0; i < 256u; i++)
+            in[2u * i] = in[2u * i + 1u] = (int32_t)(-3000000.0 + 6000000.0 * (double)(t + i) / (3.0 * SR));
+        gr_process(&p, in, out, 256);
+    }
+    p.freeze = 1;
+    p.trigger = 1;
+    gr_process(&p, NULL, out, 8192);
+    for (i = 0; i < 200u; i++) {
+        early += (double)out[2u * (g / 4u + i)] + out[2u * (g / 4u + i) + 1u];
+        late += (double)out[2u * (3u * g / 4u + i)] + out[2u * (3u * g / 4u + i) + 1u];
+    }
+    return late - early;
+}
+
+/* SCATTER (FWD): how random the grains' starts are. 0: the birds' even spread; 1: anywhere in the window. Either way
+ * inside the window, and a different sound */
+static void test_scatter(void)
 {
     gr_params_t p;
     uint16_t age[GR_MAX_GRAINS];
-    uint32_t t = 0, k, i, n, spread_sum = 0, looks = 0;
-    gr_defaults(&p);
-    p.position = 0.5f;
-    p.width = 0.6f;
-    p.swirl = 0.0f;
-    p.motion = motion;
-    p.form = form;
-    p.speed = 0.0f;                           /* a slow sweep (20 s): the playhead hardly moves while we look */
-    p.scatter = scatter;
-    p.density = 1.0f;
-    p.size = 0.2f;                            /* short grains: their read point near where they started */
-    gr_init(ring, RING_LOG2, 79);
-    run(&p, 3.5, 1, 0.5, 0, &t);
-    for (k = 0; k < 20u; k++) {
-        uint32_t lo = 65535, hi = 0;
-        run(&p, 0.05, 1, 0.02, 0, &t);
-        n = gr_grain_ages(age, GR_MAX_GRAINS);
-        for (i = 0; i < n; i++) {
-            lo = age[i] < lo ? age[i] : lo;
-            hi = age[i] > hi ? age[i] : hi;
-        }
-        if (n >= 3u) {
-            spread_sum += hi - lo;
-            looks++;
+    uint32_t t, k, i, n, outside = 0, h[2] = {2166136261u, 2166136261u};
+    float sc;
+    for (k = 0; k < 2u; k++) {
+        sc = k ? 1.0f : 0.0f;
+        gr_defaults(&p);
+        p.position = 0.5f;
+        p.width = 0.6f;
+        p.motion = 1;
+        p.scatter = sc;
+        p.density = 1.0f;
+        p.size = 0.1f;
+        gr_init(ring, RING_LOG2, 79);
+        t = 0;
+        run(&p, 3.5, 1, 0.5, &h[k], &t);
+        for (i = 0; i < 20u; i++) {
+            run(&p, 0.05, 1, 0.02, &h[k], &t);
+            n = gr_grain_ages(age, GR_MAX_GRAINS);
+            for (uint32_t j = 0; j < n; j++)  /* (short grains: read near where they began; the window 0.2 .. 0.8) */
+                outside += age[j] < (uint16_t)(0.15 * 65535) || age[j] > (uint16_t)(0.85 * 65535);
         }
     }
-    return looks ? spread_sum / looks : 0u;
-}
-
-static void test_scatter(void)
-{
-    uint32_t tight = grain_spread(0.0f, 0.0f, 1), wide = grain_spread(1.0f, 0.0f, 1);
-    uint32_t f0 = grain_spread(0.0f, 0.3f, 0), f1 = grain_spread(1.0f, 0.3f, 0);
-    CHECK(tight < 4000u, "SCATTER 0, FWD: grains spread over %u/65535 of the buffer", tight);
-    CHECK(wide > 4u * tight && wide > 12000u, "SCATTER 1, FWD: grains spread only %u (tight %u)", wide, tight);
-    CHECK(f1 > 0u && f0 > 0u, "SCATTER on a formation: no grains (%u, %u)", f0, f1);
+    CHECK(outside == 0u, "SCATTER: %u grains read outside the window", outside);
+    CHECK(h[0] != h[1], "SCATTER changes nothing");
+    CHECK(ramp_slope(1) > 0.0, "FWD: a grain on a rising ramp falls (%f)", ramp_slope(1));
+    CHECK(ramp_slope(2) < 0.0, "REV: a grain on a rising ramp rises: not played backwards (%f)", ramp_slope(2));
 }
 
 /* PITCH glides, and a grain already sounding glides with it: one long grain on a frozen 220 Hz sine, PITCH up an
