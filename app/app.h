@@ -12,6 +12,7 @@
                                           * grain buffer) */
 #define APP_USB_ROUTE                    /* the USB audio (a computer's, or the audio interface's in host mode) is the
                                           * engine's input, not mixed after it */
+#define APP_USB_STATS                    /* plat_usb_audio_stats: the input's packets and dropouts, in the header */
 #define APP_SPLASH                       /* app_splash: the boot screen, the intro murmuration's first frame */
 void app_splash(void);
 

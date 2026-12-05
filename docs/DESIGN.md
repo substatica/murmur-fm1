@@ -30,10 +30,20 @@ murmur's code is `app/` (the template's layout: `fm1.toml`, `app.h`, `app.c`, pl
   - `usb.c`: `uac_play` (which drains that ring with a drift-tracking resampler) also runs while the host streams
     (`uh_aud_on`), at a 48/44.1 step for 48 kHz interfaces.
   - An interface that has MIDI as well is taken as an audio input: the host has one IN endpoint.
+  - **Received during renders.** fm1-base defers the USB poll while the audio interrupt renders (up to several
+    ms). An interface sends a packet every millisecond into a one-packet buffer, so the packets that arrived during a
+    render were lost, the ring ran dry and re-primed (~12 ms of silence): choppy audio in host mode. The receive
+    alone (`usb_host_audio_poll`) now also runs from the nested 2 kHz tick, as JIANT FM fixed it in V10.6c.
+  - **The interface's measured rate.** The reader's base speed is the frames arriving per frame played, averaged
+    over ~1.5 s (`uh_rate`), starting from the rate asked for. An interface that refuses or ignores SET_CUR is
+    followed anyway; the fill-level steering trims around it.
+  - The header shows the input's packets per second (1000 when every one arrives) and, when there are any,
+    dropouts per second.
 - Because the audio arrives on the computer's path, fm1-base's **`APP_USB_ROUTE`** hands it to the app unchanged
   (`plat_usb_audio_in()` during `app_render`). Either source works: an interface in host mode, or a computer in
   device mode.
-- `patches/fm1-base/0001-usbh-msg-audio.patch` adds `USBH_MSG_AUDIO` to `plat.h`.
+- `patches/fm1-base/0001-usb-host-audio.patch` adds `USBH_MSG_AUDIO` to `plat.h` and calls `usb_host_audio_poll`
+  from `main_fm1.c`'s TIMER5 while the audio renders.
 
 Behaviour kept from upstream:
 

@@ -3,11 +3,13 @@ chip/usb_host.c, chip/usb_host_desc.h). The interface's isochronous input goes i
 uses in device mode, so fm1-base's APP_USB_ROUTE hands it to the app. Ported from JIANT FM V10.53 / V10.57
 (Juan Ignacio Antonucci, GPL-3.0-only); the files are MPL-2.0 upstream and, so patched, distributed as part of
 murmur under GPL-3.0-only. See docs/DESIGN.md section 2 and docs/SOURCES.md.
+Also (V2): the receive runs nested in the audio render too (usb_host_audio_poll, called from fm1-base's TIMER5, as
+JIANT FM V10.6c's a87301b), and the reader follows the interface's measured rate (uh_rate).
 
 diff -ruN a/chip/usb.c b/chip/usb.c
 --- a/chip/usb.c	2026-12-04 17:30:40.535777300 -0500
-+++ b/chip/usb.c	2026-12-04 17:30:40.577777300 -0500
-@@ -598,6 +598,19 @@
++++ b/chip/usb.c	2026-12-04 21:28:23.772559500 -0500
+@@ -598,6 +598,24 @@
  static uint8_t uo_fb[4] __attribute__((aligned(4)));
  #endif
  #endif
@@ -19,6 +21,11 @@ diff -ruN a/chip/usb.c b/chip/usb.c
 +#if FELUCCA_USB_HOST && FELUCCA_UAC_OUT && UA_OUT_PLAIN
 +#define UH_AUDIO 1
 +static volatile uint8_t uh_aud_on, uh_aud_r48;
++/* (murmur) the interface's rate as it actually comes: frames in a frame played, averaged (~1.5 s), the reader's base
++ * speed; from the rate asked (44.1 or 48 kHz) at the stream's start, so an interface that took another (a SET_CUR
++ * refused or ignored) is followed all the same */
++static float uh_rate;
++static uint32_t uh_w_seen;
 +#else
 +#define UH_AUDIO 0
 +#define uh_aud_on 0
@@ -27,7 +34,7 @@ diff -ruN a/chip/usb.c b/chip/usb.c
  #if FELUCCA_UAC_MEM
  /* the rings' block (FELUCCA_UAC_MEM): the input's ring, then the output's; uac_mem_bytes its size (a multiple of 4).
   * uac_mem(p), the main loop with the interrupts off: lent (p: that many bytes, 4-aligned, zeroed) or taken back (0;
-@@ -3673,7 +3686,7 @@
+@@ -3673,7 +3691,7 @@
  {
      uint32_t r = uo_r, fill = uo_w - r, i, pos = uo.pos, step;
      float g = (float)gain_q12 * (1.0f / 16.0f), adj;            /* 16-bit to 24-bit (x 256), x gain / 4096 */
@@ -36,19 +43,32 @@ diff -ruN a/chip/usb.c b/chip/usb.c
          uo.go = 0;
          return;
      }
-@@ -3689,7 +3702,8 @@
+@@ -3685,10 +3703,22 @@
+         uo.err = 0.0f;
+         uo.go = 1;
+         fill = UO_TGT;
++#if UH_AUDIO
++        uh_w_seen = uo_w;                               /* (murmur: the priming is not counted as a rate) */
++#endif
+     }
      uo.err += ((float)fill - (float)UO_TGT - uo.err) * 0.05f;
      adj = uo.err * 2.0f;                                /* Q16 per frame of error */
      adj = adj > 400.0f ? 400.0f : adj < -400.0f ? -400.0f : adj;
--    step = (uint32_t)(65510.0f + adj);                  /* 65536 x 44100 / 44117.6 */
-+    step = (uint32_t)((uh_aud_on && uh_aud_r48 ? 71304.0f : 65510.0f) + adj);   /* 65536 x 44100 (or, murmur: a
-+                                                         * 48 kHz interface, 48000) / 44117.6 */
++#if UH_AUDIO
++    if (uh_aud_on) {                                    /* (murmur) an interface on the host port: its measured rate */
++        uint32_t w = uo_w;
++        uh_rate += ((float)(w - uh_w_seen) / (float)n - uh_rate) * 0.004f;
++        uh_w_seen = w;
++        uh_rate = uh_rate < 0.9f ? 0.9f : uh_rate > 1.15f ? 1.15f : uh_rate;
++        step = (uint32_t)(uh_rate * 65536.0f + adj);
++    } else
++#endif
+     step = (uint32_t)(65510.0f + adj);                  /* 65536 x 44100 / 44117.6 */
      if (fill < (uint32_t)(((uint64_t)n * step) >> 16) + 2u) {
          uo.underruns++;                                 /* ran dry: prime again */
-         uo.go = 0;
 diff -ruN a/chip/usb_host.c b/chip/usb_host.c
 --- a/chip/usb_host.c	2026-12-04 17:30:40.546782100 -0500
-+++ b/chip/usb_host.c	2026-12-04 17:30:40.586792800 -0500
++++ b/chip/usb_host.c	2026-12-04 21:28:23.782567200 -0500
 @@ -27,13 +27,18 @@
  #include "usb_host_desc.h"
  
@@ -185,7 +205,7 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
          sie_wr(S_RXCSR1, 0x20u);                        /* ReqPkt */
      }
      if (m->out_ep) {
-@@ -351,6 +437,15 @@
+@@ -351,6 +437,17 @@
      fm1_usb_ep_enable(1u << 1);
      uh.errors = 0;
      uh.fault = 0;
@@ -194,6 +214,8 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
 +        uo.go = 0;
 +        uo_r = uo_w;
 +        uh_aud_r48 = uh.aud_r48;
++        uh_rate = uh.aud_r48 ? 48000.0f / 44117.647f : 44100.0f / 44117.647f;   /* (the rate asked, until measured) */
++        uh_w_seen = uo_w;
 +        RING_PUBLISH();
 +        uh_aud_on = 1;
 +    } else
@@ -201,7 +223,7 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
      midi_links++;
      RING_PUBLISH();
      uh.run = 1;
-@@ -361,6 +456,9 @@
+@@ -361,6 +458,9 @@
  static void uh_session_end(void)
  {
      uh.run = 0;
@@ -211,7 +233,7 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
      uh.out_mps = 0;
      uh.tx_count = 0;
      mo_r = mo_w;
-@@ -417,7 +515,7 @@
+@@ -417,7 +517,7 @@
      }
      if (ok) {
          uh_start_ep(&m);
@@ -220,7 +242,7 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
          uh.tried = 0;
      } else {
          if (!uh.tried)
-@@ -509,7 +607,7 @@
+@@ -509,7 +609,7 @@
                  uh_wait(100);                          /* newly attached device settles before port reset */
                  if (uh_hub_status(p, b) && uh_hub_port_probe(p, (uint32_t)(b[0] | b[1] << 8), &m)) {
                      uh_start_ep(&m);
@@ -229,46 +251,80 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
                      uh.tried = 0;
                  }
              }
-@@ -586,6 +684,45 @@
+@@ -569,6 +669,66 @@
+     sie_wr(S_TXCSR1, 0x01u);
+ }
+ 
++#if UH_AUDIO
++/* (murmur) an audio interface's packet, if one is in: into the audio output's ring (a mono one doubled to stereo),
++ * and the next asked for; an isochronous error is a lost packet, never a fault. INDEX is 1. After JIANT FM V10.53's
++ * uh_poll */
++static void uh_audio_rx(uint32_t csr)
++{
++    uint32_t n, i;
++    if (csr & 0x01u) {
++        uint32_t w = uo_w, f;
++        n = sie_rd(S_RXCOUNT1) | (sie_rd(S_RXCOUNT2) << 8);
++        if (n > sizeof ep4rx)
++            n = sizeof ep4rx;
++        fm1_usb_rx_sync();
++        if (uh.aud == 1u) {                             /* 16-bit mono: each sample both sides (backwards: in place) */
++            const uint16_t *m16 = (const uint16_t *)ep4rx;
++            f = n / 2u > UO_MAXF ? UO_MAXF : n / 2u;
++            for (i = f; i--;)
++                ep4rx[i] = (uint32_t)m16[i] | (uint32_t)m16[i] << 16;
++        } else {
++            f = n / 4u > UO_MAXF ? UO_MAXF : n / 4u;
++        }
++        if (UO_N - (w - uo_r) < f) {
++            uo.overruns++;                              /* nobody reads it fast enough: dropped */
++        } else {
++            for (i = 0; i < f; i++)
++                uo_ring[(w + i) & (UO_N - 1u)] = ep4rx[i];
++            RING_PUBLISH();
++            uo_w = w + f;
++        }
++        uo.pkts++;
++        uo.frames += f;
++        uh.pkts++;
++        sie_wr(S_RXCSR1, 0x10u);                        /* the packet released */
++        sie_wr(S_RXCSR1, 0x20u);                        /* and the next asked for */
++        return;
++    }
++    if ((csr & 0x0Cu) || !(csr & 0x20u))
++        sie_wr(S_RXCSR1, 0x20u);                        /* (an isochronous error: that frame's packet is lost) */
++}
++#endif
++
++/* (murmur) TIMER5, nested in the audio render: an audio interface's packets cannot wait for the render to end (one a
++ * millisecond into a one-packet buffer; a render takes several): the receive alone, EP1 IN, at the poll's 2 kHz. The
++ * rest of the host (faults, the line, MIDI, enumeration) stays in uh_poll outside the render; this runs only while
++ * uh.run (the main loop is then done with the SIE) and usb_poll never runs nested, so the two never interleave. As
++ * JIANT FM V10.6c's nested uin_rx (a87301b) */
++static void usb_host_audio_poll(void)
++{
++#if UH_AUDIO
++    uint32_t csr;
++    if (!uh_aud_on || !uh.run || !uh.aud)
++        return;
++    sie_wr(S_INDEX, 1);
++    csr = sie_rd(S_RXCSR1);
++    if (csr & 0x40u)
++        return;                                         /* (a stall: uh_poll's, outside the render) */
++    uh_audio_rx(csr);
++#endif
++}
++
+ static void uh_poll(void)
+ {
+     uint32_t csr, n, i;
+@@ -586,6 +746,12 @@
          uh_fail();
          return;
      }
 +#if UH_AUDIO
-+    if (uh.aud) {                                       /* (murmur) an audio interface: a packet each frame (1 ms) into
-+                                                         * the audio output's ring, a mono one doubled to stereo; an
-+                                                         * isochronous error is a lost packet, never a fault. After
-+                                                         * JIANT FM V10.53's uh_poll */
-+        if (csr & 0x01u) {
-+            uint32_t w = uo_w, f;
-+            n = sie_rd(S_RXCOUNT1) | (sie_rd(S_RXCOUNT2) << 8);
-+            if (n > sizeof ep4rx)
-+                n = sizeof ep4rx;
-+            fm1_usb_rx_sync();
-+            if (uh.aud == 1u) {                         /* 16-bit mono: each sample both sides (backwards: in place) */
-+                const uint16_t *m16 = (const uint16_t *)ep4rx;
-+                f = n / 2u > UO_MAXF ? UO_MAXF : n / 2u;
-+                for (i = f; i--;)
-+                    ep4rx[i] = (uint32_t)m16[i] | (uint32_t)m16[i] << 16;
-+            } else {
-+                f = n / 4u > UO_MAXF ? UO_MAXF : n / 4u;
-+            }
-+            if (UO_N - (w - uo_r) < f) {
-+                uo.overruns++;                          /* nobody reads it fast enough: dropped */
-+            } else {
-+                for (i = 0; i < f; i++)
-+                    uo_ring[(w + i) & (UO_N - 1u)] = ep4rx[i];
-+                RING_PUBLISH();
-+                uo_w = w + f;
-+            }
-+            uo.pkts++;
-+            uo.frames += f;
-+            uh.pkts++;
-+            sie_wr(S_RXCSR1, 0x10u);                    /* the packet released */
-+            sie_wr(S_RXCSR1, 0x20u);                    /* and the next asked for */
-+            return;
-+        }
-+        if ((csr & 0x0Cu) || !(csr & 0x20u))
-+            sie_wr(S_RXCSR1, 0x20u);                    /* (an isochronous error: that frame's packet is lost) */
++    if (uh.aud) {                                       /* (murmur) an audio interface: its packet (uh_audio_rx) */
++        uh_audio_rx(csr);
 +        return;
 +    }
 +#endif
@@ -277,7 +333,7 @@ diff -ruN a/chip/usb_host.c b/chip/usb_host.c
              uh_fail();
 diff -ruN a/chip/usb_host_desc.h b/chip/usb_host_desc.h
 --- a/chip/usb_host_desc.h	2026-12-04 17:30:40.555812500 -0500
-+++ b/chip/usb_host_desc.h	2026-12-04 17:30:40.594810100 -0500
++++ b/chip/usb_host_desc.h	2026-12-04 21:28:23.791559400 -0500
 @@ -88,3 +88,73 @@
          return pkt;
      return 0u;

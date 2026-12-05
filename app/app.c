@@ -170,6 +170,8 @@ static struct {
     uint32_t touched_at[NP];                 /* a parameter changed: its cell lit for a moment */
     uint8_t host_kind;                       /* the host's device: 0 none, 1 audio, 2 MIDI */
     uint8_t redraw, redraw_params;
+    uint32_t pk_rate, drop_rate;             /* the USB input, each second: packets in, and the ring run dry / full */
+    uint32_t pk_last, drop_last, rate_t;
     gr_stats_t st;
 } ui;
 
@@ -532,6 +534,22 @@ static void draw_header(void)
     int state = plat_usb_host_state();
     const char *src = state == USBH_OFF ? "USB: COMPUTER" : state == USBH_LOOKING ? "USB IN: LOOKING"
                     : ui.host_kind == 1 ? "USB IN: AUDIO" : "USB IN: MIDI";
+    char rate[24];
+    if (state == USBH_CONNECTED && ui.host_kind == 1) {   /* the interface: packets a second (1000 when all come), and
+                                                           * dropouts a second when there are any */
+        char d[12];
+        rate[0] = 0;
+        text_cat(rate, "IN ");
+        int_text((int32_t)ui.pk_rate, d, 0);
+        text_cat(rate, d);
+        text_cat(rate, "/s");
+        if (ui.drop_rate) {
+            text_cat(rate, " DROP ");
+            int_text((int32_t)ui.drop_rate, d, 0);
+            text_cat(rate, d);
+        }
+        src = rate;
+    }
     cv_begin(240, 32, C_BLACK);
     if (now < ui.msg_until) {
         int32_t x = cv_text(8, 6, &FONT_B, ui.msg[0], C_WHITE);
@@ -539,7 +557,7 @@ static void draw_header(void)
     } else {
         cv_text(8, 6, &FONT_B, APP_NAME, C_WHITE);
         cv_text(232 - text_w(&FONT_XS, src), 11, &FONT_XS, src,
-                state == USBH_CONNECTED && ui.host_kind == 1 ? C_HI : C_GRAY);
+                ui.drop_rate && src == rate ? C_WHITE : state == USBH_CONNECTED && ui.host_kind == 1 ? C_HI : C_GRAY);
     }
     cv_blit(0, 0);
 }
@@ -868,6 +886,17 @@ void app_frame(void)
         gr_stats(&ui.st);
         draw_view();
         draw_footer();
+    }
+    if (now - ui.rate_t >= 1000u) {          /* the USB input's counts, each second */
+        plat_usb_audio_stats_t s;
+        uint32_t drops;
+        plat_usb_audio_stats(&s);
+        drops = s.out_underruns + s.out_overruns;
+        ui.pk_rate = (s.out_packets - ui.pk_last) * 1000u / (now - ui.rate_t);
+        ui.drop_rate = drops - ui.drop_last;
+        ui.pk_last = s.out_packets;
+        ui.drop_last = drops;
+        ui.rate_t = now;
     }
     if (ui.redraw || frame - last_msg >= 30u) {   /* the header: on a change, and twice a second (the host's state) */
         ui.redraw = 0;

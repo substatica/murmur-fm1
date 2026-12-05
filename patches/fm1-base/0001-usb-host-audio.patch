@@ -1,0 +1,34 @@
+murmur: USBH_MSG_AUDIO in plat.h (fm1-base 0a31f39), the message felucca-bsp's patched host gives when an audio
+interface's input starts streaming (patches/bsp/0001); and main_fm1.c's TIMER5 calls usb_host_audio_poll nested in
+the audio render, so an interface's packets are received while the app renders.
+
+diff -ruN a/device/main_fm1.c b/device/main_fm1.c
+--- a/device/main_fm1.c	2026-12-04 21:28:23.854067700 -0500
++++ b/device/main_fm1.c	2026-12-04 21:28:23.895067500 -0500
+@@ -277,6 +277,12 @@
+         if (fm1b_dbg.in_audio)
+             uac_service();
+ #endif
++#if FELUCCA_USB_HOST
++        /* (murmur) an audio interface on the host port: its packets cannot wait for the render either; the receive
++         * alone (felucca-bsp usb_host.c usb_host_audio_poll, patched), the rest of the host in usb_poll after it */
++        if (fm1b_dbg.in_audio)
++            usb_host_audio_poll();
++#endif
+     }
+ #if FELUCCA_UAC && FELUCCA_UAC_CH > 2
+     /* usb_audio_channels: every tick (0.1 ms: TIMER5 stays at 10 kHz whatever input_hz), nested in the render or not
+diff -ruN a/include/plat.h b/include/plat.h
+--- a/include/plat.h	2026-12-04 21:28:23.822067100 -0500
++++ b/include/plat.h	2026-12-04 21:28:23.875067100 -0500
+@@ -146,7 +146,9 @@
+  * USB session ended (a device lost, the mode changed): release what its notes hold. Without FM1B_USB_HOST all stay
+  * USBH_OFF / 0. */
+ enum { USBH_OFF, USBH_LOOKING, USBH_CONNECTED };
+-enum { USBH_MSG_NONE, USBH_MSG_ON, USBH_MSG_OFF, USBH_MSG_MIDI, USBH_MSG_NOMIDI, USBH_MSG_LOW, USBH_MSG_LOST };
++enum { USBH_MSG_NONE, USBH_MSG_ON, USBH_MSG_OFF, USBH_MSG_MIDI, USBH_MSG_NOMIDI, USBH_MSG_LOW, USBH_MSG_LOST,
++       USBH_MSG_AUDIO };   /* (murmur: felucca-bsp patched) an audio interface's input streams into the computer's
++                            * audio path: an app with APP_USB_ROUTE reads it with plat_usb_audio_in */
+ void plat_usb_host(int on);
+ int plat_usb_host_state(void);
+ int plat_usb_host_msg(void);
