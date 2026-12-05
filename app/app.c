@@ -21,8 +21,8 @@
  *   HOME        the GRAIN page; held: OPTIONS (SELECT a row, any knob its value, HOME back): INPUT
  *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept),
  *               BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the
- *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (ON: after 30 s untouched, the birds alone
- *               fill the screen; the next touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
+ *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (after 30 s untouched, the whole screen: the
+ *               FLOCK alone, WAVE+FLOCK over the window's waveform, or FULL, the view; OFF; a touch only wakes it), SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACT+USER, USER,
  *               USER+FACT), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
  *               was left, LAST; OFF: as MURMUR), MIDI CH
@@ -146,8 +146,9 @@ typedef struct {
     uint8_t page;
     uint8_t contain;                         /* OPTIONS' BIRDS: 0 FREE (the default), 1 INSIDE */
     uint8_t midi_ch;                         /* OPTIONS: MIDI in on channel 1..16, or 0: all */
-    uint8_t saver_off;                       /* OPTIONS' SAVER: 0 ON (the default), 1 OFF. (It fills what was the
-                                              * struct's padding, saved as 0: older settings load, the saver on) */
+    uint8_t saver_off;                       /* OPTIONS' SAVER: 0 FLOCK (the default), 1 OFF, 2 WAVE+FLOCK, 3 FULL (SV_*).
+                                              * (It fills what was the struct's padding, saved as 0: older settings
+                                              * load, the saver on) */
     uint8_t scale;                           /* OPTIONS' SCALE: the keys' (SCALE_*); 0 CHROM */
     uint8_t scroll;                          /* OPTIONS' PRESETS: what the PRESET knob steps through (SCROLL_*) */
     uint8_t glide;                           /* OPTIONS' GLIDE: a preset's load glides over this x 0.5 s (0: at once) */
@@ -159,6 +160,9 @@ typedef struct {
     uint8_t arp_iv;                          /* (MRME's OPTIONS' ARP, now ARP's INTERVAL: unused) */
     uint8_t arp;                             /* ARP (the button): on */
 } settings_t;
+/* OPTIONS' SAVER: what the screen saver shows (FLOCK first: 0, as the old ON was) */
+enum { SV_FLOCK, SV_OFF, SV_WAVE, SV_FULL };
+static const char *const SAVER_NAME[4] = {"FLOCK", "OFF", "WAVE+FLOCK", "FULL"};
 #define SET_TAIL 14u                         /* (the fields after v, octave .. arp: a byte each, in this order) */
 static settings_t set;
 /* "LAST": the settings saved by themselves, SAVE_IDLE_MS after the last change and SAVE_EVERY_MS at most apart (each
@@ -616,7 +620,7 @@ static void settings_load(void)
         got = (int)sizeof set;
     }
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
-         set.page < NPAGES && set.contain <= 1u && set.midi_ch <= 16u && set.saver_off <= 1u &&
+         set.page < NPAGES && set.contain <= 1u && set.midi_ch <= 16u && set.saver_off <= 3u &&
          set.scale < NSCALES && set.scroll < 4u && set.glide <= 20u && set.restore <= 1u && set.edited <= 1u &&
          set.accent < NPALETTES && set.arp <= 1u &&
          (set.preset < NFACT || (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER) || set.preset == NO_PRESET ||
@@ -1246,7 +1250,7 @@ static void opt_text(uint32_t o, char *b)
     switch (o) {
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
     case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
-    case OPT_SAVER: text_cat(b, set.saver_off ? "OFF" : "ON"); break;
+    case OPT_SAVER: text_cat(b, SAVER_NAME[set.saver_off & 3u]); break;
     case OPT_COLOR: text_cat(b, PALETTES[set.accent % NPALETTES].name); break;
     case OPT_STATUS: {                       /* (read only) the render's load, the dropouts and the flash erases that
                                               * held the sound, since power-on: for chasing crackles */
@@ -1328,11 +1332,14 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         palette_set(set.accent);
         ui.redraw = 1;                       /* (all of the screen in the new colour) */
         break;
-    case OPT_SAVER:
-        if (set.saver_off == (e < 0))
+    case OPT_SAVER: {                        /* in the order shown: OFF, FLOCK, WAVE+FLOCK, FULL */
+        static const uint8_t ORDER[4] = {SV_OFF, SV_FLOCK, SV_WAVE, SV_FULL}, AT[4] = {1, 0, 2, 3};
+        int32_t c = clamp((int32_t)AT[set.saver_off & 3u] + (e > 0 ? 1 : -1), 0, 3);
+        if (ORDER[c] == set.saver_off)
             return;
-        set.saver_off = (uint8_t)(e < 0);
+        set.saver_off = ORDER[c];
         break;
+    }
     case OPT_BIRDS:
         if (set.contain == (e > 0))
             return;
@@ -1527,8 +1534,10 @@ static int32_t enc_read(int id)
 
 /* ---------------------------------------------------------- screen saver --- */
 /* After SAVER_MS with no key, button or knob touched (MIDI does not count: a sequencer may play it for hours), the
- * whole screen shows the flock alone, as the view draws it: across, its place in the window (newest right); down,
- * its stereo place. The next touch only wakes the screen (that press or turn does nothing else). OPTIONS' SAVER */
+ * whole screen shows, by OPTIONS' SAVER: FLOCK, the flock alone, as the view draws it (across, its place in the
+ * window, newest right; down, its stereo place); WAVE+FLOCK, the same over the window's stretch of the buffer, its
+ * waveform the screen's height; FULL, the view itself the whole screen (all of the buffer, the window on it, the
+ * flock). The next touch only wakes the screen (that press or turn does nothing else) */
 #define SAVER_MS 30000u
 static float glow[GR_MAX_GRAINS];
 static void glow_step(const gr_bird_t *b, uint32_t nb);
@@ -1559,15 +1568,57 @@ static void saver_input(void)
 static void saver_draw(void)
 {
     gr_bird_t b[GR_MAX_GRAINS];
-    int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
-    uint32_t nb = gr_flock(b, GR_MAX_GRAINS), band, i;
+    int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS], cx = 0, half = 0;
+    int16_t mn[240], mx[240];
+    uint32_t nb = gr_flock(b, GR_MAX_GRAINS), band, i, x, mode = set.saver_off & 3u;
     glow_step(b, nb);
+    if (mode == SV_WAVE || mode == SV_FULL) {   /* the waveform, a column per 1/240 of what it shows */
+        uint32_t len, fill;
+        float c, w;
+        gr_stats(&ui.st);                    /* (the frame's own stats wait while the saver shows) */
+        len = ui.st.ring_len;
+        fill = ui.st.fill_q16;
+        c = v01(P_POS) * (float)fill / 65536.0f;
+        w = v01(P_WIDTH) * (float)fill / 65536.0f;
+        cx = 239 - (int32_t)(c * 239.0f);
+        half = (int32_t)(w * 239.0f * 0.5f);
+        for (x = 0; x < 240u; x++) {
+            float a0, a1;
+            if (mode == SV_FULL) {           /* all of it, newest right, as the view */
+                a0 = (float)(239u - x) / 240.0f;
+                a1 = (float)(240u - x) / 240.0f;
+            } else {                         /* the window's stretch, at the birds' scale (its edges at 8 and 232) */
+                a0 = c - ((float)x + 1.0f - 120.0f) / 112.0f * w * 0.5f;
+                a1 = c - ((float)x - 120.0f) / 112.0f * w * 0.5f;
+            }
+            a0 = a0 < 0.0f ? 0.0f : a0 > 1.0f ? 1.0f : a0;
+            a1 = a1 < 0.0f ? 0.0f : a1 > 1.0f ? 1.0f : a1;
+            mn[x] = mx[x] = 0;
+            if (a1 > a0)
+                gr_span((uint32_t)(a0 * (float)len), (uint32_t)(a1 * (float)len) + 1u, &mn[x], &mx[x]);
+        }
+    }
     for (band = 0; band < 3u; band++) {
         int32_t y0 = (int32_t)band * 80;
         cv_begin(240, 80, C_BLACK);
+        if (mode == SV_FULL)
+            cv_rect(cx - half, 0, 2 * half + 1, 80, C_LINE);   /* the window */
+        if (mode == SV_WAVE || mode == SV_FULL)
+            for (x = 0; x < 240u; x++) {
+                int32_t t = 120 - (int32_t)mx[x] * 116 / 32768 - y0, u = 120 - (int32_t)mn[x] * 116 / 32768 - y0;
+                if (u > t)
+                    cv_rect((int32_t)x, t, 1, u - t, C_DIM);
+                else
+                    cv_pset((int32_t)x, 120 - y0, C_DIM);
+            }
         for (i = 0; i < nb; i++) {
-            bx[i] = 120 - (int32_t)b[i].wx * 112 / 32767;
-            by[i] = 120 - (int32_t)b[i].pan * 112 / 32767 - y0;
+            if (mode == SV_FULL) {           /* where it reads in all of the buffer */
+                bx[i] = 239 - (int32_t)((uint32_t)b[i].pos * 239u / 65535u);
+                by[i] = 120 - (int32_t)b[i].pan * 116 / 32767 - y0;
+            } else {
+                bx[i] = 120 - (int32_t)b[i].wx * 112 / 32767;
+                by[i] = 120 - (int32_t)b[i].pan * 112 / 32767 - y0;
+            }
         }
         birds_draw(b, nb, bx, by, glow);
         cv_blit(0, (uint32_t)y0);
@@ -2320,7 +2371,7 @@ void app_frame(void)
             return;
         ui.wake_clear = 0;                   /* (woken just now, in this frame) */
         lcd_fill(0, 0, 240, 240, C_BLACK);
-    } else if (!set.saver_off && now - ui.touched >= SAVER_MS) {
+    } else if (set.saver_off != SV_OFF && now - ui.touched >= SAVER_MS) {
         ui.saver = 1;
         lcd_fill(0, 0, 240, 240, C_BLACK);
         return;

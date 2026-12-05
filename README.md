@@ -27,7 +27,7 @@ on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
 ## Playing it
 
 HOME goes back to the GRAIN page; hold it for OPTIONS: INPUT (switches the USB port to host mode for an interface;
-it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters. The pages follow the buttons: HOME GRAIN, FX, SEL FLOCK, ENV,
+it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (after 30 s untouched the screen shows the flock alone, the flock over the window's waveform, or the whole view; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters. The pages follow the buttons: HOME GRAIN, FX, SEL FLOCK, ENV,
 LFO, EDIT MOTION, GLO GLOBAL (FX again: its next row); SELECT scrolls them, and ALGO scrolls a page's rows (FX:
 REVERB, DELAY, DRIVE, CHORUS, ARP; FLOCK: SPECIES). DRIVE has four TYPEs (SOFT, HARD, FOLD, BITS) and a TONE; the LFO moves
 any parameter you pick (DEST), the effects' too, or the grains' level (GRAIN LVL: a tremolo), with one of six SHAPEs (SINE, TRI, SAW, SQUARE, S+H, DRIFT). SPECIES changes how the flock flies, after real birds: STARLING (murmuration with agitation
