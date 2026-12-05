@@ -109,6 +109,12 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   pan, and **depth its level** (near 1.0, far 0.6), so a turning shape brings grains forward and back. FORM 0 is
   the free flock exactly, flat and at full level. The view draws near birds bigger, far ones dimmer, and joins the
   curves' birds (torus, helix strands, knot, Lissajous) with faint lines.
+- **MODE** (the MOTION page): **MURMUR**, the flock above (FORM and MORPH apply only here), or **FWD** / **REV**,
+  plain scanning granular: a playhead sweeps the window, FWD from its oldest edge to its newest and round again, REV
+  the other way, one sweep in **SPEED**'s time (20 s to 0.2 s). The birds ride it at small offsets, SWIRL now their
+  scatter round it (0 a tight playhead, up to half the window either side), their heights spread evenly for varied
+  pans; flat, full level. Each grain still plays forwards: only where grains start moves. The view draws the
+  playhead.
 - **MORPH**: the flock wanders between the formations and the free flock by itself. It picks any other state at
   random, glides straight there (eased in and out, not through the formations between, as FORM's knob does), holds
   it, then picks again. Turned up, the holds shorten from ~12 s to ~1 s and the glides from ~6 s to ~1 s (each hold
@@ -148,8 +154,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, FORM, MORPH), **OUT** (FDBK, MIX, QUAL, SPREAD), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
-| ENV, SEL, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, GLO → OUT, FX → FX (again: DELAY). The current page's shortcut is lit |
+| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD), **MOTION** (MODE, SPEED, FORM, MORPH), **OUT** (FDBK, MIX, QUAL), **FX** (DETUNE, REVERB, DECAY, DAMP), **DELAY** (TIME, REPEATS, TONE, LEVEL) |
+| ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION, GLO → OUT, FX → FX (again: DELAY). The current page's shortcut is lit |
 | ALGO encoder | POSITION, on any page |
 | PRESET encoder | SWIRL, on any page |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
@@ -158,7 +164,7 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | transpose the grains (C4 = none; the last key stays, lit) and start a grain |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | keep the settings (lit while there are unsaved changes) |
-| MIDI | notes as keys; CC 20–43 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, FORM, MORPH, FDBK, MIX, QUAL, SPREAD, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
+| MIDI | notes as keys; CC 20–45 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, MODE, SPEED, FORM, MORPH, FDBK, MIX, QUAL, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL); CC 64 FREEZE |
 
 Screen (240 × 240): a header (name, USB input state, messages); **the murmuration view** (the whole buffer as a
 waveform, oldest left and now right, the record head, the window shaded, the birds as dots, lit while a grain from

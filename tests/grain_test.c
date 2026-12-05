@@ -272,6 +272,63 @@ static void test_morph(void)
     CHECK(st == 0.0f, "MORPH off, FORM 0: strength %f", st);
 }
 
+/* MODE FORWARD / REVERSE: a playhead sweeps the window, the grains start round it */
+static void test_motion(void)
+{
+    gr_params_t p;
+    gr_bird_t a[GR_MAX_GRAINS];
+    gr_stats_t s;
+    uint32_t t = 0, k, i, n, outside = 0, wraps = 0, steps_right = 0, steps;
+    int32_t ph, last;
+    float st;
+    for (k = 1; k <= 2u; k++) {
+        gr_defaults(&p);
+        p.position = 0.5f;
+        p.width = 0.4f;
+        p.swirl = 0.0f;                       /* a tight playhead */
+        p.motion = (uint8_t)k;
+        p.speed = 0.5f;                       /* a sweep in 2 s */
+        p.morph = 1.0f;                       /* (MORPH must not apply here) */
+        p.form = 0.5f;                        /* (nor FORM) */
+        p.density = 0.9f;
+        gr_init(ring, RING_LOG2, 71 + k);
+        t = 0;
+        run(&p, 3.5, 1, 0.5, 0, &t);
+        last = gr_playhead();
+        CHECK(last >= 0, "motion %u: no playhead", k);
+        steps = steps_right = 0;
+        for (i = 0; i < 40u; i++) {           /* 4 s: two sweeps */
+            run(&p, 0.1, 1, 0.05, 0, &t);
+            ph = gr_playhead();
+            if ((ph > last ? ph - last : last - ph) > 65535 / 3)
+                wraps++;                      /* round from one edge to the other */
+            else {
+                steps++;
+                steps_right += k == 1u ? ph < last : ph > last;   /* forward: toward the newest (pos falling) */
+            }
+            last = ph;
+            n = gr_flock(a, GR_MAX_GRAINS);
+            for (uint32_t b = 0; b < n; b++)
+                outside += a[b].pos < (uint16_t)(0.299 * 65535) || a[b].pos > (uint16_t)(0.701 * 65535) ||
+                           a[b].depth != 0;
+            if (i == 20u) {
+                for (uint32_t b = 1; b < n; b++)   /* tight: every bird at the playhead (within a few %) */
+                    outside += abs((int)a[b].pos - (int)a[0].pos) > 3000 && abs((int)a[b].pos - (int)a[0].pos) < 20000;
+            }
+        }
+        CHECK(steps_right == steps && steps > 30u, "motion %u: %u of %u steps the right way", k, steps_right, steps);
+        gr_form(&st);
+        CHECK(st == 0.0f, "motion %u: a formation held (%f)", k, st);
+        gr_stats(&s);
+        CHECK(s.active > 0u, "motion %u: no grains", k);
+    }
+    CHECK(wraps >= 2u, "motion: the playhead never went round (%u)", wraps);
+    CHECK(outside == 0u, "motion: %u birds off the playhead or the window", outside);
+    gr_defaults(&p);                          /* FLOCK again: no playhead */
+    run(&p, 0.1, 1, 0.05, 0, &t);
+    CHECK(gr_playhead() == -1, "FLOCK: a playhead");
+}
+
 /* PITCH glides, and a grain already sounding glides with it: one long grain on a frozen 220 Hz sine, PITCH up an
  * octave a tenth of a second in; its zero crossings counted before, just after and late */
 static uint32_t crossings(const int32_t *lr, uint32_t a, uint32_t b)
@@ -582,6 +639,7 @@ int main(void)
     test_form();
     test_morph();
     test_glide();
+    test_motion();
     test_singing();
     test_quality();
     test_sound_from_the_start();

@@ -9,15 +9,16 @@
  *
  * Controls
  *   K1..K4      the page's four parameters
- *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, OUT, FX, DELAY); FLOCK's FORM
- *               makes the flock a tumbling 3D formation, MORPH wanders between them by itself (flock.c)
- *   ENV SEL GLO FX   straight to a page: ENV, FLOCK, OUT, FX (FX again: DELAY, and back)
+ *   EDIT        the next page; SELECT turns through them (GRAIN, ENV, FLOCK, MOTION, OUT, FX, DELAY); MOTION's MODE
+ *               MURMUR (the flock; FORM makes it a tumbling 3D formation, MORPH wanders between them) or a FWD / REV
+ *               playhead (SPEED its sweep; flock.c)
+ *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, OUT, FX (FX again: DELAY, and back)
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1)
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
- *   MIDI        notes as the keys; CC 20..43 the parameters in page order; CC 64 (sustain) FREEZE
+ *   MIDI        notes as the keys; CC 20..45 the parameters in page order; CC 64 (sustain) FREEZE
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -31,31 +32,35 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 
 /* ------------------------------------------------------------ parameters --- */
 /* the parameters, in page order (MIDI CC 20.. follow it) */
-enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_FORM, P_MORPH, P_FDBK,
-       P_MIX, P_QUAL, P_SPREAD, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, NP };
+enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_MODE,
+       P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX, P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE,
+       P_DMIX, NP };
 static const struct {
     const char *name;
     uint8_t max, def;
 } PD[NP] = {
     {"POS", 127, 32}, {"SIZE", 127, 57}, {"DENS", 127, 95}, {"PITCH", 96, 48},
     {"FADE IN", 127, 64}, {"FADE OUT", 127, 64}, {"CURVE", 127, 89}, {"GRAINS", GR_MAX_GRAINS, 16},
-    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"FORM", 127, 0}, {"MORPH", 127, 0},
-    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0}, {"SPREAD", 127, 76},
+    {"WIDTH", 127, 38}, {"SWIRL", 127, 51}, {"SPREAD", 127, 76},
+    {"MODE", 2, 0}, {"SPEED", 127, 64}, {"FORM", 127, 0}, {"MORPH", 127, 0},
+    {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
 };
+static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
 #define NONE 0xFFu                           /* an empty knob on a page */
-#define NPAGES 6u
-enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_OUT, PG_FX, PG_DELAY };
-static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "OUT", "FX", "DELAY"};
+#define NPAGES 7u
+enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_OUT, PG_FX, PG_DELAY };
+static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "OUT", "FX", "DELAY"};
 static const uint8_t PAGE[NPAGES][4] = {{P_POS, P_SIZE, P_DENS, P_PITCH},
                                         {P_FIN, P_FOUT, P_CURVE, P_GRAINS},
-                                        {P_WIDTH, P_SWIRL, P_FORM, P_MORPH},
-                                        {P_FDBK, P_MIX, P_QUAL, P_SPREAD},
+                                        {P_WIDTH, P_SWIRL, P_SPREAD, NONE},
+                                        {P_MODE, P_SPEED, P_FORM, P_MORPH},
+                                        {P_FDBK, P_MIX, P_QUAL, NONE},
                                         {P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                         {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}};
 
-#define SET_MAGIC 0x4D524D35u                /* "MRM5" (MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
+#define SET_MAGIC 0x4D524D36u                /* "MRM6" (MRM5: no MOTION; MRM4: no MORPH; MRM3: no FORM; MRM2: no FX; MRM1 had TEXTURE):
                                               * another magic (or a bad value)
                                               * loads the defaults */
 typedef struct {
@@ -91,6 +96,8 @@ static void params_apply(void)
     p.swirl = v01(P_SWIRL);
     p.form = v01(P_FORM);
     p.morph = v01(P_MORPH);
+    p.motion = set.v[P_MODE];
+    p.speed = v01(P_SPEED);
     p.spread = v01(P_SPREAD);
     p.pitch = (float)((int32_t)set.v[P_PITCH] - 48 + transpose);
     p.feedback = v01(P_FDBK);
@@ -313,11 +320,23 @@ static void value_text(uint32_t p, char *b)
         else
             num1_text(0.6f + 11.4f * (1.0f - (float)v / 127.0f), b, "s");
         break;
-    case P_SWIRL:                            /* one turn of the formation (flock.c: 0.9 x SWIRL radians a second) */
-        if (v == 0u)
+    case P_SWIRL:                            /* MURMUR: one turn of the formation (flock.c: 0.9 x SWIRL radians a
+                                              * second); FWD / REV: the grains' scatter round the playhead, +- seconds
+                                              * of the buffer (flock.c fl_motion_step: 0.03 .. 0.5 of the half window) */
+        if (set.v[P_MODE]) {
+            float half = v01(P_WIDTH) * 2.972f * (float)(1u << set.v[P_QUAL]) * 0.5f;
+            text_cat(b, "+-");
+            num1_text((0.03f + 0.47f * (float)v / 127.0f) * half, b + 2, "s");
+        } else if (v == 0u)
             text_cat(b, "STILL");
         else
             num1_text(6.2831853f / (0.9f * (float)v / 127.0f), b, "s");
+        break;
+    case P_MODE:                             /* MURMUR, FWD, REV */
+        text_cat(b, MODE_NAME[v < 3u ? v : 0u]);
+        break;
+    case P_SPEED:                            /* FWD / REV: one sweep of the window, 20 s / 100^speed */
+        num1_text(20.0f / fm_powf(100.0f, (float)v / 127.0f), b, "s");
         break;
     case P_WIDTH:                            /* the window, in seconds of the buffer (its length at QUAL) */
         num1_text((float)v / 127.0f * 2.972f * (float)(1u << set.v[P_QUAL]), b, "s");
@@ -477,6 +496,7 @@ static void input(void)
         case B_ENV: page_go(PG_ENV); break;  /* shortcuts */
         case B_SEL: page_go(PG_FLOCK); break;
         case B_GLO: page_go(PG_OUT); break;
+        case B_LFO: page_go(PG_MOTION); break;
         case B_FX: page_go(set.page == PG_FX ? PG_DELAY : PG_FX); break;
         case B_REC: freeze_set(!frozen); break;
         case B_PLAY: trig_req++; break;
@@ -517,7 +537,8 @@ static void input(void)
     ui.btn = btn;
     plat_glow(1);
     {
-        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_GLO, B_FX, B_FX};   /* the page's shortcut, lit */
+        static const uint8_t PAGE_BTN[NPAGES] = {NONE, B_ENV, B_SEL, B_LFO, B_GLO, B_FX, B_FX};   /* the page's
+                                                                                               * shortcut, lit */
         uint32_t pb = PAGE_BTN[set.page] != NONE ? 1u << PAGE_BTN[set.page] : 0u;
         plat_leds(pb | (frozen ? 1u << B_REC : 0u) | (plat_usb_host_state() != USBH_OFF ? 1u << B_HOME : 0u) |
                       (set_dirty ? 1u << B_SAVE : 0u) | (btn & (1u << B_PLAY)),
@@ -589,6 +610,11 @@ static void draw_view(void)
     }
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
+    {
+        int32_t ph = gr_playhead();          /* FWD / REV: the playhead */
+        if (ph >= 0)
+            cv_rect(239 - (int32_t)((uint32_t)ph * 239u / 65535u), 0, 1, VIEW_H, C_HI);
+    }
     nb = gr_flock(b, GR_MAX_GRAINS);
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
@@ -662,8 +688,15 @@ static void draw_params(void)
     uint32_t i, now = plat_ms();
     char t[16];
     cv_begin(240, 80, C_BLACK);
-    for (i = 0; i < NPAGES; i++) {           /* the pages' names, this one lit */
-        cv_text(4 + (int32_t)i * 39, 0, &FONT_XS, PAGE_NAME[i], i == set.page ? C_WHITE : C_DIM);
+    {                                        /* the pages' names, this one lit, spread evenly across by their widths */
+        int32_t total = 0, x = 4, gap;
+        for (i = 0; i < NPAGES; i++)
+            total += text_w(&FONT_XS, PAGE_NAME[i]);
+        gap = (232 - total) / (int32_t)(NPAGES - 1u);
+        for (i = 0; i < NPAGES; i++) {
+            cv_text(x, 0, &FONT_XS, PAGE_NAME[i], i == set.page ? C_WHITE : C_DIM);
+            x += text_w(&FONT_XS, PAGE_NAME[i]) + gap;
+        }
     }
     if (set.page == PG_ENV) {                /* ENV: the envelope, 12 px tall across the band's foot */
         int32_t x, py = -1;

@@ -155,6 +155,8 @@ void gr_defaults(gr_params_t *p)
     p->swirl = 0.4f;
     p->form = 0.0f;
     p->morph = 0.0f;
+    p->motion = 0;
+    p->speed = 0.5f;
     p->size = 0.45f;
     p->pitch = 0.0f;
     p->density = 0.75f;
@@ -299,6 +301,8 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         F.width = G.width_s * fill;
         F.form = clamp01(p->form);
         F.morph = clamp01(p->morph);
+        F.motion = p->motion <= FL_REV ? p->motion : FL_FLOCK;
+        F.sweep_s = 20.0f / size_curve(clamp01(p->speed) * 1.07511f);   /* 20 s / 100^speed: 20 s .. 0.2 s */
     }
     if (++F.tick >= FL_EVERY) {
         F.tick = 0;
@@ -404,6 +408,15 @@ void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t 
             p = &once;
         }
     }
+}
+
+int32_t gr_playhead(void)
+{
+    bird_t b;
+    if (F.motion == FL_FLOCK)
+        return -1;
+    b.x = F.play_x;
+    return (int32_t)(flock_pos(&b) * 65535.0f);
 }
 
 uint32_t gr_form(float *strength)

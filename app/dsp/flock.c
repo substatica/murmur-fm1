@@ -47,6 +47,9 @@ static struct {
     uint8_t auto_a, auto_b;                       /* MORPH: from state a to state b (FL_FREE: the free flock) */
     float auto_m, auto_hold, auto_hold_for;       /* .. how far (0..1), held how long, to hold how long (s) */
     uint8_t shape_now;                            /* the formation nearest now (0..FL_SHAPES-1), for the screen */
+    uint8_t motion;                               /* MODE: FL_FLOCK, or a playhead: FL_FWD, FL_REV */
+    float sweep_s;                                /* SPEED: one sweep of the window, seconds */
+    float play_x;                                 /* the playhead, -1 (newest edge) .. +1 (oldest) */
     float strength;                               /* how far the birds are held to the formation (0 free .. 1) */
     float rot[3], flow;                           /* the formation's three rotation angles, its flow along the curve */
     uint8_t of_slot[FL_N];                        /* the bird each grain slot was started from */
@@ -101,6 +104,9 @@ static void flock_init(uint32_t seed)
     F.auto_hold = 0.0f;
     F.auto_hold_for = 2.0f;
     F.shape_now = 0;
+    F.motion = 0;
+    F.sweep_s = 2.0f;
+    F.play_x = 1.0f;
     F.rot[0] = F.rot[1] = F.rot[2] = F.flow = 0.0f;
     F.ax = F.ay = 0.0f;
     F.ph1 = 0.0f;
@@ -255,10 +261,48 @@ static void fl_targets(uint32_t s0, uint32_t s1, float m, float t[FL_N][3])
     }
 }
 
+/* MODE FWD / REV: plain scanning granular. A playhead sweeps the window, FORWARD from its oldest edge to its newest
+ * (then round again), REVERSE the other way, one sweep in SPEED's seconds; the birds ride it, each at its own small
+ * offset (SWIRL: how far they scatter round it, 0 a tight playhead .. half the window either side), and at its own
+ * height in the stereo field (spread evenly, so the pans are as varied as a random spread). Flat, full level: no
+ * formation. Each grain still plays forwards; only where they start moves */
+#define FL_FLOCK 0
+#define FL_FWD 1
+#define FL_REV 2
+static void fl_motion_step(float swirl, float dt)
+{
+    uint32_t i;
+    float dx = 2.0f * dt / (F.sweep_s > 0.05f ? F.sweep_s : 0.05f), sc = 0.03f + 0.47f * swirl;
+    F.play_x += F.motion == FL_FWD ? -dx : dx;    /* (x: -1 newest .. +1 oldest; forward plays toward the newest) */
+    if (F.play_x < -1.0f)
+        F.play_x += 2.0f;
+    if (F.play_x > 1.0f)
+        F.play_x -= 2.0f;
+    F.strength = 0.0f;
+    for (i = 0; i < FL_N; i++) {
+        bird_t *b = &F.b[i];
+        float off = ((float)i / (float)(FL_N - 1) - 0.5f) * 2.0f;   /* -1 .. 1 */
+        float x = F.play_x + off * sc;
+        off = (float)((i * 7u) % FL_N) / (float)(FL_N - 1);         /* (another order for the heights) */
+        while (x > 1.0f)                          /* round the window, as the playhead */
+            x -= 2.0f;
+        while (x < -1.0f)
+            x += 2.0f;
+        b->x = x;
+        b->y = off * 2.0f - 1.0f;
+        b->z = 0.0f;
+        b->vx = b->vy = 0.0f;
+    }
+}
+
 static void flock_step(float swirl)
 {
     float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT, sm, tg[FL_N][3];
     uint32_t i, j, s0, s1;
+    if (F.motion != FL_FLOCK) {                   /* a playhead, not the flock (FORM and MORPH wait) */
+        fl_motion_step(swirl, dt);
+        return;
+    }
     if (F.morph > 0.001f)
         fl_auto_step(F.morph, dt);
     fl_formation(F.morph, &F.strength, &s0, &s1, &sm);
