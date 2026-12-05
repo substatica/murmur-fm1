@@ -116,6 +116,60 @@ static void test_gain(void)
     CHECK(over == 0, "gain 16: %u samples past 24 bits", over);
 }
 
+/* SPECIES: each flies, sounds, stays mostly in sight; JACKDAW in pairs; SWALLOW's funnel narrows and widens */
+static void test_species(void)
+{
+    gr_params_t p;
+    gr_bird_t a[GR_MAX_GRAINS];
+    uint32_t sp, k, i, t = 0;
+    for (sp = 0; sp < GR_SPECIES; sp++) {
+        uint32_t looks = 0, out = 0, bad = 0;
+        double rms, pair = 0.0, all = 0.0, smin = 9.0, smax = 0.0;
+        gr_defaults(&p);
+        p.mix = 1.0f;
+        p.width = 0.6f;
+        p.position = 0.5f;
+        p.swirl = 0.6f;
+        p.species = (uint8_t)sp;
+        gr_init(ring, RING_LOG2, 7u + sp);
+        run(&p, 3.2, 1, 0.5, 0, &t);
+        for (k = 0; k < 120u; k++) {          /* 12 s, looked at every 0.1 s */
+            double mx = 0.0, my = 0.0, sd = 0.0;
+            rms = run(&p, 0.1, 1, 0.5, 0, &t);
+            bad += !(rms == rms);
+            gr_flock(a, GR_MAX_GRAINS);
+            for (i = 0; i < GR_MAX_GRAINS; i++) {
+                double x = a[i].wx / 32767.0, y = a[i].pan / 32767.0;
+                looks++;
+                out += a[i].out;
+                mx += x / GR_MAX_GRAINS;
+                my += y / GR_MAX_GRAINS;
+                if (i & 1u)
+                    pair += sqrt(pow(x - a[i - 1].wx / 32767.0, 2) + pow(y - a[i - 1].pan / 32767.0, 2));
+                all += sqrt(pow(x - a[(i + 7u) % GR_MAX_GRAINS].wx / 32767.0, 2) +
+                            pow(y - a[(i + 7u) % GR_MAX_GRAINS].pan / 32767.0, 2)) / 2.0;
+            }
+            for (i = 0; i < GR_MAX_GRAINS; i++)
+                sd += (pow(a[i].wx / 32767.0 - mx, 2) + pow(a[i].pan / 32767.0 - my, 2)) / GR_MAX_GRAINS;
+            sd = sqrt(sd);
+            if (k >= 20u) {
+                smin = sd < smin ? sd : smin;
+                smax = sd > smax ? sd : smax;
+            }
+        }
+        rms = run(&p, 1.0, 1, 0.5, 0, &t);
+        printf("  species %u: out of sight %u of %u looks, spread %.2f .. %.2f, pair %.3f vs %.3f, rms %.4f\n", sp,
+               out, looks, smin, smax, pair, all, rms);
+        CHECK(bad == 0, "species %u: not finite", sp);
+        CHECK(rms > 0.001, "species %u: silent (%f RMS)", sp, rms);
+        CHECK(out * 3u < looks, "species %u: out of sight %u of %u looks", sp, out, looks);
+        if (sp == 4u)
+            CHECK(pair < all * 0.5, "JACKDAW: mates %.3f apart, others %.3f", pair, all);
+        if (sp == 5u)
+            CHECK(smin < smax * 0.5, "SWALLOW: the funnel does not narrow (spread %.2f .. %.2f)", smin, smax);
+    }
+}
+
 static void test_wet_and_freeze(void)
 {
     gr_params_t p;
@@ -808,6 +862,7 @@ int main(void)
     test_no_grains_at_noon();
     test_deterministic();
     test_flock();
+    test_species();
     test_form();
     test_morph();
     test_glide();

@@ -28,8 +28,10 @@ on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
 
 HOME goes back to the GRAIN page; hold it for OPTIONS: INPUT (switches the USB port to host mode for an interface;
 it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (after 30 s untouched the birds fill the screen; any touch wakes it), SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters; EDIT or SELECT scroll the pages (GRAIN, ENV, FLOCK, MOTION, FX,
-GLOBAL) and ALGO scrolls a page's rows (FX: REVERB, then DELAY); ENV, SEL (FLOCK), LFO (MOTION), GLO (GLOBAL) and FX
-jump to theirs. GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL. ENV is each grain's
+GLOBAL) and ALGO scrolls a page's rows (FLOCK: SPECIES; FX: REVERB, then DELAY); ENV, SEL (FLOCK), LFO (MOTION), GLO (GLOBAL) and FX
+jump to theirs. SPECIES changes how the flock flies, after real birds: STARLING (murmuration with agitation
+waves), DUNLIN (flash turns), GOOSE (a V, strummed), PIGEON (a leader followed down the ranks), JACKDAW (pairs) and
+SWALLOW (a funnel spiralling into the roost). GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL. ENV is each grain's
 envelope: FADE IN, FADE OUT and CURVE. PRESET steps
 through the presets: ten factory ones (VAST is the longest grains with reverb and delay at full) and your own. SAVE
 lists the user presets: PLAY loads one, OCT- deletes it, REC names it (on the keys) and saves there. Your settings are kept by

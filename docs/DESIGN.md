@@ -65,7 +65,7 @@ Behaviour kept from upstream:
 | User presets as shown: 16 names and which slots are used (the values stay in flash; a load or save reads the 612-byte bank onto the stack) | 162 B | pool |
 | A preset's glide (from, to, timing) | ~150 B | RAM |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,164 of 98,304. Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,256 of 98,304. Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
@@ -140,6 +140,19 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 - **Glides**: PITCH glides (~150 ms) from the knob, and the grains already sounding retune along it
   (`CL_RETUNE`), each keeping its own DETUNE, never sped past the newest sample. POSITION and WIDTH glide ~60 ms.
   MIX, FEEDBACK, the reverb's amount and the delay's time glide too.
+- **SPECIES** (FLOCK's second row; MODE MURMUR; it gives way as FORM draws the flock into a formation): how the free
+  flock flies, after what is known of each species' flocks (docs/SOURCES.md 19), simplified. **STARLING**: the
+  murmuration, and every 4–10 s an agitation wave, a band of birds skittering side to side that sweeps across the
+  flock (its grains flutter across the stereo field). **DUNLIN**: tight and fast, turning all at once every 1.5–3 s:
+  one bird turns and the turn spreads from it through the flock in under half a second; each bird flashes (its grains
+  louder, from 0.7) as it turns. **GOOSE**: a V behind a leader, who drops back every 9–15 s for the next to lead; the
+  grains come down the V from its point, arm by arm, like wingbeats rippling down it (a strum). **PIGEON**: a fixed
+  hierarchy, bird 0 leading, each other bird following the one above it (a binary tree), so a move echoes down the
+  ranks. **JACKDAW**: mated pairs, each odd bird beside the even one before it: grains in twos, a little apart.
+  **SWALLOW**: a funnel, circling faster as it spirals in, down to the roost (the grains drawn to one place) over
+  ~10 s, then out again in ~3. SWIRL sets their pace as it does the flock's. Switched at once (a preset's glide
+  doesn't blend it). `tests/grain_test` runs each: it sounds, stays mostly in sight, the jackdaws pair up, the
+  funnel narrows.
 - **GAIN** (GLOBAL; `gr_params_t.gain`, linear, up to ×16): the input scaled before anything else reads it (the
   buffer, the level meter, the dry signal), slid per chunk, saturated at 24 bits. The panel's −24 to +23.6 dB, 0 dB
   in the middle.
@@ -175,9 +188,9 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | Control | Function |
 | --- | --- |
 | K1–K4 | the page's four parameters |
-| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (WIDTH, SWIRL, SPREAD, SCATTER), **MOTION** (MODE, SPEED, FORM, MORPH), **FX** (rows: REVERB — DETUNE, REVERB, DECAY, DAMP; DELAY — TIME, REPEATS, TONE, LEVEL), **GLOBAL** (GAIN, FDBK, MIX, QUAL) |
+| EDIT, SELECT encoder | scroll the pages: **GRAIN** (POS, SIZE, DENS, PITCH), **ENV** (FADE IN, FADE OUT, CURVE, GRAINS; the envelope drawn under them), **FLOCK** (rows: WIDTH, SWIRL, SPREAD, SCATTER; SPECIES), **MOTION** (MODE, SPEED, FORM, MORPH), **FX** (rows: REVERB — DETUNE, REVERB, DECAY, DAMP; DELAY — TIME, REPEATS, TONE, LEVEL), **GLOBAL** (GAIN, FDBK, MIX, QUAL) |
 | ENV, SEL, LFO, GLO, FX | shortcuts: ENV → ENV, SEL → FLOCK, LFO → MOTION, GLO → GLOBAL, FX → FX (again: its DELAY row, and back). The current page's shortcut is lit |
-| ALGO encoder | the page's rows of four, down and up (a page with more than one shows a mark a row down its right edge, this one lit). Only FX has two now; the rows leave room for more parameters |
+| ALGO encoder | the page's rows of four, down and up (a page with more than one shows a mark a row down its right edge, this one lit). FLOCK and FX have two now; the rows leave room for more parameters |
 | PRESET encoder | the next (or previous) preset, round: what it steps through is OPTIONS' PRESETS |
 | REC | FREEZE (the buffer stops recording; the flock keeps playing what it holds) |
 | PLAY | one grain now |
@@ -186,11 +199,11 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
 | keys | held: grains stream at the key's pitch (C4 the sound's own), alongside the cloud; a chord plays each note (up to 6). OPTIONS' SCALE maps them |
 | OCT− / OCT+ | the keys' octave |
 | SAVE | the **user presets**, listed (SAVE lit while they show): SELECT a slot (U01–U16), PLAY loads it, OCT− deletes it (REC confirms; anything else keeps it), REC names it and saves there. Naming: the keys type A–Z from F3 and a space on the top key, K1 turns the letter under the cursor through A–Z, 0–9 and `-+.!#&'/`, K2 moves the cursor, OCT+ erases the letter before it; REC saves (over one in use, as the screen warns), SAVE goes back to the list unsaved. SAVE or HOME leaves the list; a page's button goes to its page. The help shows each button as an orange tag before what it does |
-| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–47 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL, GAIN, FDBK, MIX, QUAL); CC 64 FREEZE; program change 0–9 the factory presets, 10–25 the user slots |
+| MIDI | notes as keys (note-off lets go; snapped to SCALE); CC 20–47 the parameters in page order (POS, SIZE, DENS, PITCH, FADE IN, FADE OUT, CURVE, GRAINS, WIDTH, SWIRL, SPREAD, SCATTER, MODE, SPEED, FORM, MORPH, DETUNE, REVERB, DECAY, DAMP, TIME, REPEATS, TONE, LEVEL, GAIN, FDBK, MIX, QUAL), CC 48 SPECIES; CC 64 FREEZE; program change 0–9 the factory presets, 10–25 the user slots |
 
 **Presets.** Ten factory presets (each the defaults and what it changes): MURMUR (the defaults), VAST (the longest
 grains at LOFI's 11.9 s, the window whole, reverb and delay at their most), SHIMMER, GLASS, DRIFT, TIDE, PULSE, SWARM,
-ORBIT, DEEP; and 16 user slots (`OBJ_PRESETS`). A load glides every parameter but MODE and QUAL (which switch at once) and GAIN (the source's, not a
+ORBIT, DEEP; and 16 user slots (`OBJ_PRESETS`). A load glides every parameter but MODE, QUAL and SPECIES (which switch at once) and GAIN (the source's, not a
 preset's: kept)
 from where it is to the preset's over GLIDE, eased in and out; a knob turned meanwhile takes that parameter out of the
 glide. The header names the preset loaded, with `*` once anything has changed. **LAST**: the sound, the options and

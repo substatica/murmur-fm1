@@ -223,6 +223,7 @@ void gr_defaults(gr_params_t *p)
     p->morph = 0.0f;
     p->motion = 0;
     p->contain = 0;
+    p->species = 0;
     p->speed = 0.5f;
     p->scatter = 20.0f / 127.0f;              /* (app.c's default: a little spray) */
     p->size = 0.45f;
@@ -391,6 +392,7 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
         F.motion = p->motion <= FL_REV ? p->motion : FL_FLOCK;
         F.scatter = clamp01(p->scatter);
         F.contain = p->contain;
+        F.species = p->species < SP_N ? p->species : SP_STARLING;
         F.sweep_s = 20.0f / size_curve(clamp01(p->speed) * 1.07511f);   /* 20 s / 100^speed: 20 s .. 0.2 s */
     }
     if (++F.tick >= FL_EVERY) {

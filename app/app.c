@@ -14,7 +14,8 @@
  *               them) or a FWD / REV playhead (SPEED its sweep; flock.c)
  *   ENV SEL LFO GLO FX   straight to a page: ENV, FLOCK, MOTION, GLOBAL (GAIN: the input's, FDBK, MIX,
  *               QUAL), FX (FX again: its DELAY row, and back)
- *   ALGO        the page's rows (FX: REVERB, DELAY)  PRESET       the next preset (OPTIONS' PRESETS)
+ *   ALGO        the page's rows (FLOCK: SPECIES; FX: REVERB, DELAY)
+ *   PRESET      the next preset (OPTIONS' PRESETS)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   SEQ         RANDOM: every parameter (but GAIN and QUAL) to a random value, glided as a preset is
  *   HOME        the GRAIN page; held: OPTIONS (SELECT a row, any knob its value, HOME back): INPUT
@@ -31,8 +32,8 @@
  *               loads it, OCT- deletes it (REC confirms), REC names it and saves there (the keys type A..Z, the top
  *               key a space; K1 the letter, K2 the cursor, OCT+ erases; REC saves, SAVE cancels); SAVE or HOME back.
  *               The sound and options are kept by themselves
- *   MIDI        notes as the keys; CC 20..47 the parameters in page order; CC 64 (sustain) FREEZE;
- *               program change 0..9 the factory presets, 10..25 the user ones
+ *   MIDI        notes as the keys; CC 20..47 the parameters in page order, 48 SPECIES; CC 64 (sustain)
+ *               FREEZE; program change 0..9 the factory presets, 10..25 the user ones
  *
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
@@ -48,9 +49,11 @@ static int16_t delay_buf[1u << DELAY_LOG2];
 /* the parameters, in page order (MIDI CC 20.. follow it) */
 enum { P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER, P_MODE,
        P_SPEED, P_FORM, P_MORPH, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX, P_GAIN, P_FDBK,
-       P_MIX, P_QUAL, NP };
-/* the order before GLOBAL (settings MRM8, MRM9; the user bank MRP1): each of those 27 parameters' place now */
+       P_MIX, P_QUAL, P_SPECIES, NP };
+/* older saves' parameters: MRM8, MRM9 and the user bank MRP1 had 27, before GLOBAL, in this order (FROM_9: each one's
+ * place now); MRMA and MRP2 had 28, as now but SPECIES */
 #define NP_9 27u
+#define NP_A 28u
 static const uint8_t FROM_9[NP_9] = {P_POS, P_SIZE, P_DENS, P_PITCH, P_FIN, P_FOUT, P_CURVE, P_GRAINS, P_WIDTH,
                                      P_SWIRL, P_SPREAD, P_SCATTER, P_MODE, P_SPEED, P_FORM, P_MORPH, P_FDBK, P_MIX,
                                      P_QUAL, P_DETUNE, P_REVERB, P_DECAY, P_DAMP, P_DTIME, P_DFDBK, P_DTONE, P_DMIX};
@@ -65,7 +68,9 @@ static const struct {
     {"DETUNE", 127, 0}, {"REVERB", 127, 0}, {"DECAY", 127, 64}, {"DAMP", 127, 38},
     {"TIME", 127, 76}, {"REPEATS", 127, 51}, {"TONE", 127, 76}, {"LEVEL", 127, 0},
     {"GAIN", 127, 64}, {"FDBK", 127, 0}, {"MIX", 127, 76}, {"QUAL", 2, 0},
+    {"SPECIES", GR_SPECIES - 1u, 0},
 };
+static const char *const SPECIES_NAME[GR_SPECIES] = {"STARLING", "DUNLIN", "GOOSE", "PIGEON", "JACKDAW", "SWALLOW"};
 #define GAIN_DB(v) (((float)(v) - 64.0f) * 0.375f)   /* GAIN: -24 .. +23.6 dB, 0 dB at 64 */
 static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h motion: 0 the murmuration) */
 #define NONE 0xFFu                           /* an empty knob on a page */
@@ -74,11 +79,12 @@ static const char *const MODE_NAME[3] = {"MURMUR", "FWD", "REV"};   /* (grain.h 
 #define MAXROWS 2u
 enum { PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG_FX, PG_GLOBAL };
 static const char *const PAGE_NAME[NPAGES] = {"GRAIN", "ENV", "FLOCK", "MOTION", "FX", "GLOBAL"};
-static const uint8_t PAGE_ROWS[NPAGES] = {1, 1, 1, 1, 2, 1};
-static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {0}, {0}, {0}, {"REVERB", "DELAY"}, {0}};
+static const uint8_t PAGE_ROWS[NPAGES] = {1, 1, 2, 1, 2, 1};
+static const char *const ROW_NAME[NPAGES][MAXROWS] = {{0}, {0}, {0, "SPECIES"}, {0}, {"REVERB", "DELAY"}, {0}};
 static const uint8_t PAGE[NPAGES][MAXROWS][4] = {{{P_POS, P_SIZE, P_DENS, P_PITCH}},
                                                  {{P_FIN, P_FOUT, P_CURVE, P_GRAINS}},
-                                                 {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER}},
+                                                 {{P_WIDTH, P_SWIRL, P_SPREAD, P_SCATTER},
+                                                  {P_SPECIES, NONE, NONE, NONE}},
                                                  {{P_MODE, P_SPEED, P_FORM, P_MORPH}},
                                                  {{P_DETUNE, P_REVERB, P_DECAY, P_DAMP},
                                                   {P_DTIME, P_DFDBK, P_DTONE, P_DMIX}},
@@ -88,11 +94,12 @@ static const uint8_t PAGE_FROM_9[7] = {PG_GRAIN, PG_ENV, PG_FLOCK, PG_MOTION, PG
 static uint8_t page_row;                     /* the row shown of the page (not kept: power-on, the first) */
 #define PAGE_P(i) (PAGE[set.page][page_row][i])
 
-#define SET_MAGIC 0x4D524D41u                /* "MRMA"; "MRM9" (before GLOBAL and GAIN) and "MRM8" (no presets) load,
-                                              * the parameters reordered, their new fields defaulted (MRM7: no
+#define SET_MAGIC 0x4D524D42u                /* "MRMB"; "MRMA" (no SPECIES), "MRM9" (before GLOBAL and GAIN) and "MRM8"
+                                              * (no presets) load (settings_old), what they lack as new (MRM7: no
                                               * options; MRM6: no SCATTER; MRM5: no MOTION; MRM4: no MORPH; MRM3: no
                                               * FORM; MRM2: no FX; MRM1 had TEXTURE): another magic (or a bad value)
                                               * loads the defaults */
+#define SET_MAGIC_A 0x4D524D41u
 #define SET_MAGIC_9 0x4D524D39u
 #define SET_MAGIC_8 0x4D524D38u
 typedef struct {
@@ -111,17 +118,9 @@ typedef struct {
     uint8_t preset;                          /* the preset loaded (PRE_*: factory 0.., user PRE_USER + slot; NO_PRESET) */
     uint8_t edited;                          /* .. and changed since */
     uint8_t accent;                          /* OPTIONS' COLOR: the screen's theme (gfx.c PALETTES; APP_PALETTE, amber,
-                                              * by default). (MRMA saves of 44 bytes, before it, load: amber) */
+                                              * by default) */
 } settings_t;
-typedef struct {                             /* MRM9's (and MRM8's, the first 36 or 40 bytes of it) */
-    uint32_t magic;
-    uint8_t v[NP_9];
-    int8_t octave;
-    uint8_t page, contain, midi_ch, saver_off, scale, scroll, glide, restore, preset, edited;
-} settings9_t;
-#define SET_SIZE_OLD 36u                     /* (MRM8 saves: 36 bytes before SCALE, 40 after; both load) */
-#define SET_SIZE_8 40u
-#define SET_SIZE_A 44u
+#define SET_TAIL 12u                         /* (the fields after v, octave .. accent: a byte each, in this order) */
 static settings_t set;
 /* "LAST": the settings saved by themselves, SAVE_IDLE_MS after the last change and SAVE_EVERY_MS at most apart (each
  * save erases a flash sector: a pair of them takes ~100,000 each); what a power cut takes is that last stretch */
@@ -225,20 +224,26 @@ typedef struct {
     uint8_t used;
     uint8_t v[NP];
 } upreset_t;
-#define UBANK_MAGIC 0x4D525032u              /* "MRP2"; "MRP1" (before GAIN: the parameters as FROM_9) loads */
+#define UBANK_MAGIC 0x4D525033u              /* "MRP3"; "MRP2" (no SPECIES) and "MRP1" (before GAIN: FROM_9) load */
+#define UBANK_MAGIC_2 0x4D525032u
 #define UBANK_MAGIC_1 0x4D525031u
 typedef struct {
     uint32_t magic;
     upreset_t p[NUSER];
 } ubank_t;
-typedef struct {
-    uint32_t magic;
-    struct {
-        char name[NAME_LEN];
-        uint8_t used;
-        uint8_t v[NP_9];
-    } p[NUSER];
-} ubank1_t;
+
+static uint32_t le32(const uint8_t *b)        /* (a saved magic, as it is in memory: little-endian) */
+{
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static void params_old(uint8_t *v, const uint8_t *o, uint32_t np)   /* an older save's np parameters into v (the
+                                                                     * rest left as they are) */
+{
+    uint32_t i;
+    for (i = 0; i < np; i++)
+        v[np == NP_9 ? FROM_9[i] : i] = o[i];
+}
 static struct {                              /* the user presets as shown (their values stay in the flash till one
                                               * is loaded or saved: the bank, 612 bytes, on the stack meanwhile) */
     uint16_t used;                           /* a bit a slot */
@@ -252,23 +257,33 @@ static int user_used(uint32_t s)
 
 static void bank_load(ubank_t *b)            /* the bank from the flash (none yet, or not ours: an empty one) */
 {
-    ubank1_t o;                              /* (MRP1's: on the stack too, for a moment) */
-    uint32_t i, s;
-    int got = plat_store_load(OBJ_PRESETS, b, sizeof *b);
-    if (got == (int)sizeof *b && b->magic == UBANK_MAGIC)
+    uint8_t raw[sizeof(ubank_t)];            /* (as saved: maybe an older one; on the stack for a moment) */
+    uint32_t i, s, np = 0, mg;
+    int got = plat_store_load(OBJ_PRESETS, raw, sizeof raw);
+    mg = got >= 4 ? le32(raw) : 0u;
+    if (got == (int)sizeof *b && mg == UBANK_MAGIC) {
+        for (i = 0; i < sizeof *b; i++)
+            ((uint8_t *)b)[i] = raw[i];
         return;
+    }
     for (i = 0; i < sizeof *b; i++)
         ((uint8_t *)b)[i] = 0;
     b->magic = UBANK_MAGIC;
-    if (plat_store_load(OBJ_PRESETS, &o, sizeof o) == (int)sizeof o && o.magic == UBANK_MAGIC_1)
-        for (s = 0; s < NUSER; s++) {        /* (MRP1: each preset's parameters to their places now) */
-            for (i = 0; i < NAME_LEN; i++)
-                b->p[s].name[i] = o.p[s].name[i];
-            b->p[s].used = o.p[s].used;
-            b->p[s].v[P_GAIN] = PD[P_GAIN].def;
-            for (i = 0; i < NP_9; i++)
-                b->p[s].v[FROM_9[i]] = o.p[s].v[i];
-        }
+    if (mg == UBANK_MAGIC_1)
+        np = NP_9;
+    else if (mg == UBANK_MAGIC_2)
+        np = NP_A;
+    if (!np || got != (int)(4u + NUSER * (NAME_LEN + 1u + np)))
+        return;
+    for (s = 0; s < NUSER; s++) {            /* (each preset's parameters to their places now; the new ones as new) */
+        const uint8_t *o = raw + 4u + s * (NAME_LEN + 1u + np);
+        for (i = 0; i < NAME_LEN; i++)
+            b->p[s].name[i] = (char)o[i];
+        b->p[s].used = o[NAME_LEN];
+        for (i = 0; i < NP; i++)
+            b->p[s].v[i] = PD[i].def;
+        params_old(b->p[s].v, o + NAME_LEN + 1u, np);
+    }
 }
 
 static void bank_shown(const ubank_t *b)     /* uidx from the bank */
@@ -371,6 +386,7 @@ static void params_apply(void)
     p.grains = p.grains ? p.grains : 1u;
     p.freeze = frozen;
     p.contain = set.contain;
+    p.species = set.v[P_SPECIES];
     p.trigger = 0;
     notes_fill(&p);
     live = p;                                /* (the audio interrupt copies it whole each block) */
@@ -407,45 +423,43 @@ static void sound_defaults(void)             /* RESTORE off: power-on as MURMUR,
     set.edited = 0;
 }
 
+/* an older save (MRM8, MRM9, MRMA): its parameters to their places now and as many of the fields after them as it
+ * had, the rest as new; 0 if it is none of them */
+static int settings_old(const uint8_t *raw, int got)
+{
+    uint32_t mg = got >= 4 ? le32(raw) : 0u, np, nf, k;
+    uint8_t *d = (uint8_t *)&set.octave;     /* (octave .. accent: SET_TAIL bytes, in order) */
+    if (mg == SET_MAGIC_8 && (got == 36 || got == 40))
+        np = NP_9, nf = got == 36 ? 5u : 6u; /* (to SAVER; then SCALE) */
+    else if (mg == SET_MAGIC_9 && got == 44)
+        np = NP_9, nf = 11u;                 /* (to EDITED) */
+    else if (mg == SET_MAGIC_A && (got == 44 || got == 48))
+        np = NP_A, nf = got == 44 ? 11u : 12u;   /* (then COLOR) */
+    else
+        return 0;
+    params_old(set.v, raw + 4u, np);
+    for (k = 0; k < nf && k < SET_TAIL; k++)
+        d[k] = raw[4u + np + k];
+    if (np == NP_9)
+        set.page = set.page < 7u ? PAGE_FROM_9[set.page] : 0u;
+    if (mg == SET_MAGIC_8)
+        set.preset = NO_PRESET;              /* (before presets: none loaded) */
+    return 1;
+}
+
 static void settings_load(void)
 {
     uint32_t i;
     int got, ok;
-    union {
-        settings_t n;
-        settings9_t o;
-    } u;
-    for (i = 0; i < sizeof u; i++)
-        ((uint8_t *)&u)[i] = 0;
+    uint8_t raw[sizeof(settings_t) + 8u];
+    for (i = 0; i < sizeof raw; i++)
+        raw[i] = 0;
     settings_defaults();
-    got = plat_store_load(OBJ_SETTINGS, &u, sizeof u);
-    if ((got == (int)sizeof set || got == (int)SET_SIZE_A) && u.n.magic == SET_MAGIC) {
-        if (got == (int)SET_SIZE_A)
-            u.n.accent = APP_PALETTE;
-        set = u.n;
-        got = (int)sizeof set;
-    } else if ((u.o.magic == SET_MAGIC_9 && got == (int)sizeof u.o) ||
-               (u.o.magic == SET_MAGIC_8 && (got == (int)SET_SIZE_OLD || got == (int)SET_SIZE_8))) {
-        if (u.o.magic == SET_MAGIC_8) {      /* (MRM8: the presets' fields as new) */
-            u.o.scroll = 1;
-            u.o.glide = 4;
-            u.o.restore = 1;
-            u.o.preset = NO_PRESET;
-            u.o.edited = 0;
-        }
-        for (i = 0; i < NP_9; i++)           /* (the parameters to their places now; GAIN as new) */
-            set.v[FROM_9[i]] = u.o.v[i];
-        set.octave = u.o.octave;
-        set.page = u.o.page < 7u ? PAGE_FROM_9[u.o.page] : 0u;
-        set.contain = u.o.contain;
-        set.midi_ch = u.o.midi_ch;
-        set.saver_off = u.o.saver_off;
-        set.scale = u.o.scale;
-        set.scroll = u.o.scroll;
-        set.glide = u.o.glide;
-        set.restore = u.o.restore;
-        set.preset = u.o.preset;
-        set.edited = u.o.edited;
+    got = plat_store_load(OBJ_SETTINGS, raw, sizeof raw);
+    if (got == (int)sizeof set && le32(raw) == SET_MAGIC) {
+        for (i = 0; i < sizeof set; i++)
+            ((uint8_t *)&set)[i] = raw[i];
+    } else if (settings_old(raw, got)) {
         got = (int)sizeof set;
     }
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
@@ -587,6 +601,9 @@ static void value_text(uint32_t p, char *b)
         break;
     case P_GRAINS:
         int_text((int32_t)v, b, 0);
+        break;
+    case P_SPECIES:
+        text_cat(b, SPECIES_NAME[v < GR_SPECIES ? v : 0u]);
         break;
     case P_GAIN: {                           /* dB, signed */
         float db = GAIN_DB(v);
@@ -740,7 +757,7 @@ void app_say(const char *a, const char *b)
  * playhead's). Its knob is ignored and the screen greys it; MIDI may still set it, for when the MODE changes */
 static int param_off(uint32_t p)
 {
-    return set.v[P_MODE] ? p == P_FORM || p == P_MORPH : p == P_SPEED;
+    return set.v[P_MODE] ? p == P_FORM || p == P_MORPH || p == P_SPECIES : p == P_SPEED;
 }
 
 /* a parameter changed by hand (a knob, MIDI): it leaves the glide, and the preset is edited */
@@ -849,8 +866,8 @@ static void morph_to(const uint8_t *to)      /* to these values: at once (GLIDE 
         mo.to[i] = to[i];
         if (i == P_GAIN)                     /* (the input's gain: the source's, no preset's) */
             continue;
-        if (i != P_MODE && i != P_QUAL && set.glide && now != (float)mo.to[i])
-            act |= 1u << i;                  /* (MODE and QUAL can only switch: at once) */
+        if (i != P_MODE && i != P_QUAL && i != P_SPECIES && set.glide && now != (float)mo.to[i])
+            act |= 1u << i;                  /* (MODE, QUAL and SPECIES can only switch: at once) */
         else
             set.v[i] = to[i];
     }

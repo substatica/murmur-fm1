@@ -14,6 +14,7 @@
 
 #define GR_MAX_GRAINS 24u          /* compiled-in maximum; gr_params.grains caps it at run time */
 #define GR_NOTES 6u                /* notes held at once (gr_params.notes) */
+#define GR_SPECIES 6u              /* the free flock's species (flock.c): STARLING DUNLIN GOOSE PIGEON JACKDAW SWALLOW */
 #define GR_FORMS 15u               /* FORM's formations: SPHERE TORUS HELIX KNOT CUBE LISSA WAVE GYRO BLOOM VORTEX GALAXY
                                     * HYPER ICOSA MOBIUS HOPF */
 #define GR_QUALITIES 3u            /* buffer rate: full, 1/2, 1/4 (the length doubles each step) */
@@ -52,6 +53,8 @@ typedef struct {
     float dly_tone;   /* 0..1: .. the loop's low-pass, dark .. open */
     float dly_mix;    /* 0..1: .. how much of the echoes is added */
     uint8_t freeze;   /* 1: the buffer stops recording; the grains play what it holds */
+    uint8_t species;  /* the free flock's species (flock.c SPECIES): 0 STARLING, 1 DUNLIN, 2 GOOSE, 3 PIGEON, 4 JACKDAW,
+                       * 5 SWALLOW */
     uint8_t contain;  /* the free flock: 1 kept inside the window (turning back before its edges), 0 free to swoop out
                        * past them (out of sight and silent until it returns) */
     uint8_t quality;  /* 0..GR_QUALITIES-1: the buffer's rate, full / half / quarter */
