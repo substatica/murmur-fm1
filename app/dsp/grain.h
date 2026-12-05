@@ -88,6 +88,9 @@ typedef struct {
     uint8_t level;    /* its grain's envelope now, 0 .. 255 (the loudest, if more than one), as the grain plays it */
 } gr_bird_t;
 uint32_t gr_flock(gr_bird_t *b, uint32_t max);
+/* the sounding grains, for the screen: each where it reads now (as pos above), its pan and depth as it started (after
+ * SCATTER), level its envelope now (0 at its start and end); singing 1. Returns the count */
+uint32_t gr_grains(gr_bird_t *b, uint32_t max);
 /* the formation the flock is in now (by FORM or by MORPH): the nearest one, 0 SPHERE .. 5 LISSAJOUS, and how
  * strongly it holds (0: the free flock .. 1) */
 uint32_t gr_form(float *strength);

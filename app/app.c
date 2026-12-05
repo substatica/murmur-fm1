@@ -16,7 +16,7 @@
  *   ALGO        POSITION (any page)               PRESET          SWIRL (any page)
  *   REC         FREEZE on / off                   PLAY            one grain now
  *   HOME        USB host mode on / off (an audio interface plugged into the FM-1); held: OPTIONS (SELECT a row,
- *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), BIRDS (drawn or not), MIDI CH
+ *               any knob its value, HOME back): INPUT (COMPUTER / INTERFACE), MIDI CH
  *   keys        transpose the grains (C4 = none; the last key stays) and start a grain
  *   OCT- OCT+   the keys' octave                  SAVE            keep the settings
  *   MIDI        notes as the keys; CC 20..46 the parameters in page order; CC 64 (sustain) FREEZE
@@ -69,7 +69,7 @@ typedef struct {
     uint8_t v[NP];
     int8_t octave;                           /* the keys: -2 .. +2 */
     uint8_t page;
-    uint8_t birds;                           /* OPTIONS: the flock drawn (1) or not (0, the default) */
+    uint8_t spare;                           /* (was the BIRDS option: kept so saved settings still load) */
     uint8_t midi_ch;                         /* OPTIONS: MIDI in on channel 1..16, or 0: all */
 } settings_t;
 static settings_t set;
@@ -129,7 +129,7 @@ static void settings_defaults(void)
         set.v[i] = PD[i].def;
     set.octave = 0;
     set.page = 0;
-    set.birds = 0;
+    set.spare = 0;
     set.midi_ch = 0;
 }
 
@@ -137,7 +137,7 @@ static void settings_load(void)
 {
     uint32_t i;
     int ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
-             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES && set.birds <= 1u &&
+             set.octave >= -2 && set.octave <= 2 && set.page < NPAGES &&
              set.midi_ch <= 16u;
     for (i = 0; ok && i < NP; i++)
         ok = set.v[i] <= PD[i].max;
@@ -516,8 +516,8 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept with SAVE, as the parameters are */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_MIDI, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "MIDI CH"};
+enum { OPT_INPUT, OPT_MIDI, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "MIDI CH"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -527,7 +527,6 @@ static void opt_text(uint32_t o, char *b)
     b[0] = 0;
     switch (o) {
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
-    case OPT_BIRDS: text_cat(b, set.birds ? "ON" : "OFF"); break;
     default:
         if (set.midi_ch)
             int_text((int32_t)set.midi_ch, b, 0);
@@ -553,11 +552,6 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
             host_toggle();                   /* (it says what it does) */
         return;
-    case OPT_BIRDS:
-        if (set.birds == (e > 0))
-            return;
-        set.birds = (uint8_t)(e > 0);
-        break;
     default: {
         int32_t c = clamp((int32_t)set.midi_ch + (e > 0 ? 1 : -1), 0, 16);
         if (c == set.midi_ch)
@@ -727,8 +721,8 @@ static uint16_t mix565(uint16_t a, uint16_t b, uint32_t t)
     return (uint16_t)(ar << 11 | ag << 5 | ab);
 }
 
-/* the murmuration: the buffer (oldest left, now right), the window the flock flies in, the birds (lit: a grain from
- * it sounds now) */
+/* the murmuration: the buffer (oldest left, now right), the window the flock flies in, and the sounding grains, each
+ * where it reads, fading in and out with its envelope (the resting birds are not drawn) */
 #define VIEW_Y 34
 #define VIEW_H 80
 static void draw_view(void)
@@ -754,8 +748,7 @@ static void draw_view(void)
     }
     if (!frozen)
         cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
-    nb = set.birds ? gr_flock(b, GR_MAX_GRAINS) : 0u;   /* (OPTIONS' BIRDS; FWD / REV: the birds riding it show the
-                                                          * playhead, no line drawn) */
+    nb = gr_grains(b, GR_MAX_GRAINS);        /* only the sounding grains, where each reads: no resting birds */
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
         uint8_t order[GR_MAX_GRAINS];
@@ -768,35 +761,20 @@ static void draw_view(void)
             by[i] = mid - (int32_t)b[i].pan * (mid - 4) / 32767;
             order[i] = (uint8_t)i;
         }
-        /* FORM: the curves' birds joined in order, faintly, so the shape reads as an object: TORUS, KNOT and LISSA
-         * round their loop, HELIX along each strand (every other bird); not the SPHERE's or the CUBE's points */
-        if (st > 0.5f && (k == 1u || k == 2u || k == 3u || k == 5u)) {
-            uint32_t step = k == 2u ? 2u : 1u;
-            for (i = 0; i < nb; i++) {
-                j = i + step;
-                if (j >= nb) {
-                    if (k == 2u)
-                        continue;             /* (a helix's strands end) */
-                    j -= nb;
-                }
-                cv_line(bx[i], by[i], bx[j], by[j], C_LINE);
-            }
-        }
-        for (i = 1; i < nb; i++)              /* far to near: the near birds drawn over the far */
+        for (i = 1; i < nb; i++)              /* far to near: the near grains drawn over the far */
             for (j = i; j > 0 && b[order[j - 1]].depth < b[order[j]].depth; j--) {
                 uint8_t t = order[j];
                 order[j] = order[j - 1];
                 order[j - 1] = t;
             }
-        for (i = 0; i < nb; i++) {
-            uint32_t q = order[i];
-            int32_t r = 1 + (127 - b[q].depth) / 100;   /* near birds bigger: radius 1 (far) .. 3 (near) */
-            uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
-            if (b[q].level) {                 /* singing: brightening and dimming with its grain's envelope */
-                int32_t rr = r + (b[q].level > 96u ? 1 : 0);
-                cv_rect(bx[q] - rr, by[q] - rr, 2 * rr + 1, 2 * rr + 1, mix565(rest, C_HI, b[q].level));
-            } else
-                cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1, rest);
+        for (i = 0; i < nb; i++) {            /* each fades in and out with its envelope, from nothing (the
+                                               * background: the window's shade, or black); far ones smaller, fainter */
+            uint32_t q = order[i], lv = b[q].level;
+            int32_t r = 1 + (127 - b[q].depth) / 100;   /* radius 1 (far) .. 3 (near) */
+            if (b[q].depth > 40)
+                lv = lv * 3u / 5u;
+            if (lv)
+                cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1, mix565(bx[q] >= cx - half && bx[q] <= cx + half ? C_LINE : C_BLACK, C_HI, lv));
         }
     }
     if (frozen)
