@@ -747,14 +747,12 @@ static void draw_view(void)
         else
             cv_pset((int32_t)x, mid, C_DIM);
     }
-    if (!frozen)
-        cv_rect(238, 0, 2, VIEW_H, C_WHITE); /* the record head */
     nb = gr_flock(b, GR_MAX_GRAINS);         /* (FWD / REV: the birds riding it show the playhead; no line drawn) */
-    {                                        /* the glow's decay this frame: e^(-dt / 0.5 s) */
+    {                                        /* the glow's decay this frame: e^(-dt / 0.25 s) */
         static uint32_t last;
         uint32_t now = plat_ms(), dt = last ? now - last : 33u;
         last = now;
-        decay = fm_exp2f(-(float)(dt > 200u ? 200u : dt) * (1.4427f / 500.0f));
+        decay = fm_exp2f(-(float)(dt > 200u ? 200u : dt) * (1.4427f / 250.0f));
     }
     {
         int32_t bx[GR_MAX_GRAINS], by[GR_MAX_GRAINS];
@@ -793,12 +791,12 @@ static void draw_view(void)
             int32_t r = 1 + (127 - b[q].depth) / 100;   /* near birds bigger: radius 1 (far) .. 3 (near) */
             uint16_t rest = b[q].depth > 40 ? C_DIM : C_GRAY;
             /* singing: a glow that rises with its grain's envelope (its attack, as it plays) and dies away slowly,
-             * gone in ~2 s (an exponential, 0.5 s time constant), so grains in quick succession blend into one
-             * swell, not a flicker; at most two thirds of the way to the highlight, and no change of size */
+             * back to grey in ~1 s (an exponential, 0.25 s time constant), so grains in quick succession blend into
+             * one swell, not a flicker; white at its peak, and no change of size */
             float tgt = (float)b[q].level * (1.0f / 255.0f), *gw = &glow[q];
             *gw = tgt > *gw ? tgt : *gw * decay;
             cv_rect(bx[q] - r, by[q] - r, 2 * r + 1, 2 * r + 1,
-                    *gw > 0.01f ? mix565(rest, C_HI, (uint32_t)(*gw * 170.0f)) : rest);
+                    *gw > 0.01f ? mix565(rest, C_WHITE, (uint32_t)(*gw * 255.0f)) : rest);
         }
     }
     if (frozen)
