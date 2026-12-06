@@ -33,7 +33,7 @@
  *               loads it, OCT- deletes it (OCT- again confirms), SAVE again names it and saves there (the keys type
  *               A..Z, the top key a space; K1 the letter, K2 the cursor, OCT+ erases; SAVE saves, HOME cancels);
  *               HOME back.
- *               The sound and options are kept by themselves
+ *               Pressing SAVE also saves the sound and options, for the next power-on (never by themselves)
  *   MIDI        notes as the keys; CC 20..62 the parameters in enum order (48 SPECIES, 49.. DRIVE, CHORUS, LFO, 60.. ARP); CC 64 (sustain)
  *               FREEZE; program change 0..9 the factory presets, 10..25 the user ones
  *
@@ -173,19 +173,13 @@ static const uint16_t SAVER_S[NSAVER_T] = {30, 10, 60, 120, 300, 600};
 static const char *const SAVER_T_NAME[NSAVER_T] = {"30 s", "10 s", "1 min", "2 min", "5 min", "10 min"};
 #define SET_TAIL 15u                         /* (the fields after v, octave .. arp: a byte each, in this order) */
 static settings_t set;
-/* "LAST": the settings saved by themselves, SAVE_IDLE_MS after the last change and SAVE_EVERY_MS at most apart (each
- * save erases a flash sector: a pair of them takes ~100,000 each); what a power cut takes is that last stretch */
-#define SAVE_IDLE_MS 3000u
-#define SAVE_EVERY_MS 30000u
-#define SAVE_QUIET_MS 1500u               /* an audio interface on the host port: the save waits till its input has
-                                          * been this long quiet (or host mode ends) */
+/* "LAST": the settings, saved when SAVE opens its list (settings_save), never by themselves: a save erases a flash
+ * sector, which holds everything ~1 ms at a time (in host mode the interface's next packet lost: DROP 1) */
 static uint8_t set_dirty;
-static uint32_t dirty_at, saved_at;
 
 static void mark_dirty(void)
 {
     set_dirty = 1;
-    dirty_at = plat_ms();
 }
 
 /* what the audio interrupt reads: written by the main loop (params_apply), copied once a block */
@@ -1310,7 +1304,7 @@ static void midi(void)
 /* ------------------------------------------------------------- options --- */
 /* HOME held: the options, over the view and the parameters. SELECT moves between them, any knob changes one, HOME
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
- * are kept by themselves (LAST, with the sound) */
+ * are saved with the sound when SAVE is pressed (LAST) */
 #define HOME_HOLD_MS 600u
 enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SAVER_T, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE,
        OPT_MIDI, OPT_STATUS, NOPT };
@@ -1472,7 +1466,20 @@ static struct {
     char name[NAME_LEN];
 } sv;
 
-static void save_open(int on)                /* the list, or back from it */
+static void settings_save(void)              /* LAST: the sound and the options as they are (a glide: where it goes) */
+{
+    settings_t s = set;
+    uint32_t i;
+    if (!set_dirty)
+        return;
+    for (i = 0; i < NP; i++)
+        if (mo.act & (1ull << i))
+            s.v[i] = mo.to[i];
+    if (plat_store_save(OBJ_SETTINGS, &s, sizeof s) == 0)
+        set_dirty = 0;
+}
+
+static void save_open(int on)                /* the list (the settings saved first: LAST), or back from it */
 {
     sv.on = (uint8_t)(on != 0);
     sv.naming = sv.del_ask = 0;
@@ -1480,6 +1487,7 @@ static void save_open(int on)                /* the list, or back from it */
     if (!on)
         return;
     opt.on = 0;
+    settings_save();
     if (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER)
         sv.slot = (uint8_t)(set.preset - PRE_USER);   /* (the user preset loaded: its slot) .. */
     else
@@ -1778,7 +1786,7 @@ static void input(void)
             }
             break;
         }
-        case B_SAVE: save_open(1); break;   /* the user presets (the sound itself is kept by itself) */
+        case B_SAVE: save_open(1); break;   /* the user presets (and the settings saved, for power-on) */
         default: break;
         }
     }
@@ -2448,25 +2456,6 @@ void app_frame(void)
         lfo_at = now;
         if (lfo_tick(dt > 0.1f ? 0.1f : dt))
             params_apply();
-    }
-    int quiet;
-    {                                        /* an audio interface's input: a save waits for a quiet moment (a save's
-                                              * erase holds everything ~1 ms at a time, and the host must fetch a
-                                              * packet every 1 ms: one lost, DROP 1; lost from silence, unheard) */
-        static uint32_t loud_at;
-        if (plat_usb_host_state() != USBH_CONNECTED || ui.host_kind != 1u)
-            loud_at = now - SAVE_QUIET_MS;   /* (no interface: saved as ever) */
-        else if ((ui.st.in_peak >> 16) > 1)  /* (above ~-36 dB: 2 of the meter's 127; ui.st as the screen last took
-                                              * it, ~30 times a second: gr_stats clears the peak) */
-            loud_at = now;
-        quiet = now - loud_at >= SAVE_QUIET_MS;
-    }
-    if (set_dirty && quiet && !mo.act && now - dirty_at >= SAVE_IDLE_MS &&
-        (!saved_at || (now | 1u) - saved_at >= SAVE_EVERY_MS)) {   /* (| 1 as saved_at) */
-        saved_at = now | 1u;                 /* LAST: the sound and the options, kept a while after a change (and no
-                                              * more often than SAVE_EVERY_MS: each save erases a flash sector) */
-        if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0)
-            set_dirty = 0;
     }
     if (ui.wake_clear) {
         ui.wake_clear = 0;

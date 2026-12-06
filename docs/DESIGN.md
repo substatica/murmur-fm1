@@ -243,8 +243,7 @@ ORBIT, DEEP; and 16 user slots (`OBJ_PRESETS`). A load glides every parameter bu
 preset's: kept)
 from where it is to the preset's over GLIDE, eased in and out; a knob turned meanwhile takes that parameter out of the
 glide. The header names the preset loaded, with `*` once anything has changed. **LAST**: the sound, the options and
-the preset loaded are saved by themselves 3 s after the last change (at most every 30 s: each save erases a flash
-sector), and power-on restores them unless RESTORE is off. The name entry takes ideas from norns' text entry (an
+the preset loaded are saved when SAVE is pressed (opening its list), and only then: a save erases a flash sector, which holds everything ~1 ms at a time, and in host mode that lost one of the interface's 1 ms packets (DROP 1), so murmur never saves by itself. Power-on restores them unless RESTORE is off. The name entry takes ideas from norns' text entry (an
 encoder through the characters) and the Deluge's typing on its pads (docs/SOURCES.md 17, 18).
 
 Screen (240 × 240): a header (the preset's name, USB input state, messages); **the murmuration view** (the whole buffer as a

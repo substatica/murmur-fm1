@@ -38,8 +38,8 @@ starling model, with agitation waves), DUNLIN (flash turns), GOOSE (a V flying a
 SWALLOW (a funnel spiralling into the roost). GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL. ENV is each grain's
 envelope: FADE IN, FADE OUT and CURVE. PRESET steps
 through the presets: ten factory ones (VAST is the longest grains with reverb and delay at full) and your own. SAVE
-lists the user presets: PLAY loads one, OCT- deletes it, SAVE again names it (on the keys) and saves there. Your settings are kept by
-themselves. REC freezes the buffer, PLAY fires a grain, ARP arpeggiates the grains (FX's ARP row: RATE, INTERVAL such as octaves, 5ths or chords, and DIR), SEQ rolls a random sound, and held keys stream grains at their pitch (a chord plays each note; KEY SCALE in OPTIONS keeps them in key). Full list:
+lists the user presets: PLAY loads one, OCT- deletes it, SAVE again names it (on the keys) and saves there. Pressing SAVE also saves
+your settings for the next power-on (never automatically). REC freezes the buffer, PLAY fires a grain, ARP arpeggiates the grains (FX's ARP row: RATE, INTERVAL such as octaves, 5ths or chords, and DIR), SEQ rolls a random sound, and held keys stream grains at their pitch (a chord plays each note; KEY SCALE in OPTIONS keeps them in key). Full list:
 [docs/DESIGN.md §5](docs/DESIGN.md#5-controls-and-screen).
 
 ## Building

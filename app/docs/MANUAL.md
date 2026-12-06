@@ -201,8 +201,9 @@ confirm), and SAVE again names it and saves it there. HOME leaves.
 To name a preset, type on the keys (A to Z from F3, a space on the top key), or turn K1 for the letter and K2 to move
 the cursor. OCT+ erases. SAVE saves, and HOME goes back without saving.
 
-You don't need to save your settings. murmur keeps the sound and the options by itself a few seconds after you stop
-changing them, and the next power-on starts where you left off (unless RESTORE is off).
+Pressing SAVE also saves your current sound and options, so the next power-on starts from there (unless RESTORE is
+off). murmur never saves by itself: if you power off without pressing SAVE, the changes since you last pressed it are
+lost.
 
 ---
 
@@ -261,7 +262,7 @@ If an audio interface isn't found, give it power (the FM-1 doesn't power its USB
 again. It must be USB Audio Class 1.0, 16-bit, at 44.1 or 48 kHz.
 
 If you hear crackles, hold HOME and look at STATUS. If XR rises (or PK sits near 100%), try fewer GRAINS. If H rises, it's a save
-interrupting the sound. With an audio interface, murmur waits for a quiet moment in the input before saving your settings, so a save never cuts into what you play.
+interrupting the sound.
 
 If the installer doesn't find the FM-1, use Chrome or Edge, allow MIDI when the browser asks, and close other programs
 that use the FM-1's MIDI port. If INPUT is on INTERFACE, switch the FM-1 off and on first: it starts in computer
