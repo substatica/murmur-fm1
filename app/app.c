@@ -2189,9 +2189,8 @@ static void draw_save(void)
                     cv_text(4, 46, &FONT_XS, "DELETE THIS PRESET?", C_WHITE);
                     help_row(62, DEL, 2);
                 } else {
-                    const char *it[8] = {"SAVE", user_used(sv.slot) ? "OVER" : "HERE", "PLAY", "LOAD",
-                                         "OCT-", "DEL", "HOME", "EXIT"};
-                    help_row(56, it, 4);
+                    static const char *const IT[6] = {"SAVE", "SAVE PRESET", "PLAY", "LOAD", "OCT-", "DELETE"};
+                    help_row(56, IT, 3);
                 }
             }
             cv_blit(0, i == 0u ? VIEW_Y : 120u);
