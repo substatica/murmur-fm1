@@ -21,7 +21,7 @@ its stereo position, amber birds are sounding a grain.*
 - An M-VAVE FM-1.
 - For live input on its own: a class-compliant USB audio interface (USB Audio Class 1.0, 16-bit, 44.1 or 48 kHz,
   1 or 2 inputs), with its own power or behind a powered USB hub. **The FM-1 does not power its USB port.**
-- Or a computer: in normal (device) mode the FM-1 appears as a USB sound card called "murmur": play into
+- Or a computer: in normal (device) mode the FM-1 appears as a USB sound card called "MURMUR FM-1": play into
   "murmur In" and record "murmur Out".
 
 ## Playing it

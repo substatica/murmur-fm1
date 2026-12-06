@@ -1,9 +1,9 @@
 # murmur's build settings (platform/fm1-base/tools/build.py; tools/build.sh runs it)
-name = "murmur"                # APP_NAME is in app.h; this names the build's files
+name = "MURMUR"                # APP_NAME is in app.h; this names the build's files
 id_prefix = "FM-1_68"          # package identity: dev FM-1_6800, releases FM-1_68XXYYZZ (checked against The
                                # Firmware Hub's catalogue, 2026-12-04: unused)
 usb_manufacturer = "murmur"
-usb_product = "murmur"
+usb_product = "MURMUR FM-1"
 o2 = ["dsp/grain.c"]           # the engine (with flock.c and cloud_dsp.c inside), at -O2
 words = "words.tsv"
 usb_host = true                # HOME: the USB port as a host, for a class-compliant audio interface (patched BSP)

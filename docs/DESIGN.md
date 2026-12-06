@@ -11,7 +11,7 @@ How murmur is built, and why. Sources and licences: [SOURCES.md](SOURCES.md).
 | Audio | I2S at about 44,117.6 Hz (not locked to USB's 44,100). The app renders 256-frame blocks of 24-bit stereo |
 | Toolchain | JieLi clang 4.0.1 for pi32v2, **Linux x86-64 only**: WSL Ubuntu locally, GitHub Actions in CI |
 | Package | `.fwsc` = app + update loader + 3 files of JieLi's AC79 SDK (Apache-2.0). Identity `FM-1_6800` (dev), `FM-1_68XXYYZZ` (releases) |
-| USB | Device mode: the computer sees "murmur", with two audio devices, "murmur In" (what it plays into murmur) and "murmur Out" (murmur's sound), and MIDI |
+| USB | Device mode: the computer sees "MURMUR FM-1", with two audio devices, "murmur In" (what it plays into murmur) and "murmur Out" (murmur's sound), and MIDI |
 | Site | `app/site/landing.md` + `app/docs/MANUAL.md` → fm1-base's `make_site.py` (landing, web installer, manual, emulator). The emulator has no USB audio: `demo_in` (`PLAT_WEB` only) plays soft plucks over a drone as the input |
 
 ## 2. The base: fm1-base on felucca-bsp

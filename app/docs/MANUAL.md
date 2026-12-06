@@ -41,7 +41,7 @@ To go back to the stock firmware, use the installer's last section, which writes
 
 murmur only processes what comes in. It has no sound of its own.
 
-**From a computer.** Connect the FM-1 to the computer by USB. It shows up as a sound card called "murmur". Play
+**From a computer.** Connect the FM-1 to the computer by USB. It shows up as a sound card called "MURMUR FM-1". Play
 audio to the output named "murmur In" (on Windows, "Speakers (murmur In)"), and murmur granulates it. The computer
 can record murmur's sound from the input named "murmur Out".
 
