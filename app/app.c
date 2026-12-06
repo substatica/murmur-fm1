@@ -177,6 +177,8 @@ static settings_t set;
  * save erases a flash sector: a pair of them takes ~100,000 each); what a power cut takes is that last stretch */
 #define SAVE_IDLE_MS 3000u
 #define SAVE_EVERY_MS 30000u
+#define SAVE_QUIET_MS 1500u               /* an audio interface on the host port: the save waits till its input has
+                                          * been this long quiet (or host mode ends) */
 static uint8_t set_dirty;
 static uint32_t dirty_at, saved_at;
 
@@ -2447,7 +2449,19 @@ void app_frame(void)
         if (lfo_tick(dt > 0.1f ? 0.1f : dt))
             params_apply();
     }
-    if (set_dirty && !mo.act && now - dirty_at >= SAVE_IDLE_MS &&
+    int quiet;
+    {                                        /* an audio interface's input: a save waits for a quiet moment (a save's
+                                              * erase holds everything ~1 ms at a time, and the host must fetch a
+                                              * packet every 1 ms: one lost, DROP 1; lost from silence, unheard) */
+        static uint32_t loud_at;
+        if (plat_usb_host_state() != USBH_CONNECTED || ui.host_kind != 1u)
+            loud_at = now - SAVE_QUIET_MS;   /* (no interface: saved as ever) */
+        else if ((ui.st.in_peak >> 16) > 1)  /* (above ~-36 dB: 2 of the meter's 127; ui.st as the screen last took
+                                              * it, ~30 times a second: gr_stats clears the peak) */
+            loud_at = now;
+        quiet = now - loud_at >= SAVE_QUIET_MS;
+    }
+    if (set_dirty && quiet && !mo.act && now - dirty_at >= SAVE_IDLE_MS &&
         (!saved_at || (now | 1u) - saved_at >= SAVE_EVERY_MS)) {   /* (| 1 as saved_at) */
         saved_at = now | 1u;                 /* LAST: the sound and the options, kept a while after a change (and no
                                               * more often than SAVE_EVERY_MS: each save erases a flash sector) */
