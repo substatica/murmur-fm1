@@ -907,13 +907,11 @@ static void star_accel(uint32_t i, float vmax, float dt, float *ax, float *ay)
         }
         if (ux * ex + uy * ey < -0.7071f)        /* behind it: unseen */
             continue;
-        q = F.b[j].vx * F.b[j].vx + F.b[j].vy * F.b[j].vy;
-        if (q > 1e-12f) {                        /* alignment: the headings it sees */
-            q = fl_rsqrt(q);
-            hx += F.b[j].vx * q;
-            hy += F.b[j].vy * q;
-            na++;
-        }
+        hx += F.b[j].vx;                         /* alignment: the headings it sees (their velocities, summed: all
+                                                  * fly near the cruise speed, so as good as their headings, without
+                                                  * a square root each) */
+        hy += F.b[j].vy;
+        na++;
         if (d > ST_RH) {                         /* cohesion: toward them (not those it is touching) */
             cx += ux;
             cy += uy;

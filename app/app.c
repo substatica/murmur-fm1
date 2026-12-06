@@ -188,6 +188,8 @@ static void mark_dirty(void)
 
 /* what the audio interrupt reads: written by the main loop (params_apply), copied once a block */
 static gr_params_t live;
+static volatile uint32_t rend_pk;          /* the engine's longest block since the main loop last took it (24 MHz
+                                              * ticks): STATUS's PK */
 static volatile uint32_t trig_req;           /* main loop: one more grain asked */
 static uint32_t trig_done;                   /* audio: the requests served */
 static volatile uint8_t frozen, panicked;
@@ -725,7 +727,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #ifdef PLAT_WEB
     gr_process(&p, plat_usb_audio_in() ? plat_usb_audio_in() : demo_in(n), lr, n);
 #else
-    gr_process(&p, plat_usb_audio_in(), lr, n);
+    {
+        uint32_t t0 = plat_ticks24(), d;
+        gr_process(&p, plat_usb_audio_in(), lr, n);
+        d = plat_ticks24() - t0;
+        if (d > rend_pk)
+            rend_pk = d;
+    }
 #endif
     {                                        /* MASTER, in float: no 64-bit multiply here (felucca-bsp docs/CPU.md) */
         const float g = (float)master_q12 * (1.0f / 4096.0f);
@@ -746,6 +754,7 @@ static struct {
     uint8_t redraw, redraw_params;
     uint32_t pk_rate, drop_rate;             /* the USB input, each second: packets in, and the ring run dry / full */
     uint32_t pk_last, drop_last, rate_t;
+    uint32_t peak;                           /* the engine's longest block in the last second, % of its time */
     uint32_t home_at;                        /* HOME went down (plat_ms | 1), 0 up; and the hold done with */
     uint32_t touched;                        /* the last key, button or knob (plat_ms): the screen saver's clock */
     uint8_t saver;                           /* the screen saver showing */
@@ -1323,10 +1332,13 @@ static void opt_text(uint32_t o, char *b)
         char d[12];
         int_text((int32_t)plat_cpu_pct(), d, 0);
         text_cat(b, d);
-        text_cat(b, "%  XRUN ");
+        text_cat(b, "% PK ");
+        int_text((int32_t)ui.peak, d, 0);
+        text_cat(b, d);
+        text_cat(b, "% XR ");
         int_text((int32_t)plat_xruns(), d, 0);
         text_cat(b, d);
-        text_cat(b, "  HELD ");
+        text_cat(b, " H ");
         int_text((int32_t)plat_flash_held(), d, 0);
         text_cat(b, d);
         break;
@@ -2490,6 +2502,8 @@ void app_frame(void)
         ui.pk_last = s.out_packets;
         ui.drop_last = drops;
         ui.rate_t = now;
+        ui.peak = rend_pk * 100u / (APP_BLOCK * 24000000u / 44100u);   /* (% of a block's time) */
+        rend_pk = 0;
     }
     if (ui.redraw || frame - last_msg >= 30u) {   /* the header: on a change, and twice a second (the host's state) */
         ui.redraw = 0;

@@ -224,7 +224,7 @@ Hold HOME. Turn SELECT to pick a row and any knob to change it. HOME goes back.
 | GLIDE | How long a preset takes to glide in: OFF to 10 s. |
 | RESTORE | ON: power-on as you left it. OFF: power-on as MURMUR. |
 | MIDI CH | ALL or 1 to 16. |
-| STATUS | Read only: the CPU load, audio dropouts (XRUN) and saves that interrupted the sound (HELD). |
+| STATUS | Read only, as `17% PK 60% XR 0 H 0`: the CPU load; PK, the slowest block of sound in the last second as a share of the time it has (near 100%, sound is about to drop out); XR, audio dropouts; H, saves that interrupted the sound. |
 
 ![The FULL screen saver: the whole recording, the window and the flock across the whole screen](img/screen-saver.png "SAVER FULL")
 
@@ -260,7 +260,7 @@ moves with the input. Check that DENS isn't at noon (no grains), and that MIX is
 If an audio interface isn't found, give it power (the FM-1 doesn't power its USB port), and set INPUT to INTERFACE
 again. It must be USB Audio Class 1.0, 16-bit, at 44.1 or 48 kHz.
 
-If you hear crackles, hold HOME and look at STATUS. If XRUN rises, try fewer GRAINS. If HELD rises, it's a save
+If you hear crackles, hold HOME and look at STATUS. If XR rises (or PK sits near 100%), try fewer GRAINS. If H rises, it's a save
 interrupting the sound.
 
 If the installer doesn't find the FM-1, use Chrome or Edge, allow MIDI when the browser asks, and close other programs
