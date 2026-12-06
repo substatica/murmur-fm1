@@ -2097,18 +2097,18 @@ static int32_t help_item(int32_t x, int32_t y, const char *btn, const char *what
     x = cv_text(x, y, &FONT_XS, "[", C_HI);
     x = cv_text(x, y, &FONT_XS, btn, C_HI);
     x = cv_text(x, y, &FONT_XS, "]", C_HI);
-    return cv_text(x + 2, y, &FONT_XS, what, C_WHITE) + 12;
+    return cv_text(x + 4, y, &FONT_XS, what, C_WHITE) + 12;
 }
 
-/* a row of help items (button, what, ..: n pairs) across the screen, the space between them shared out */
+/* a row of help items (button, what, ..: n pairs) across the screen, edge to edge, evenly spaced */
 static void help_row(int32_t y, const char *const *it, uint32_t n)
 {
     int32_t w = 0, gap, x = 2;
     uint32_t i;
     for (i = 0; i < n; i++)
-        w += text_w(&FONT_XS, "[]") + text_w(&FONT_XS, it[2u * i]) + 2 + text_w(&FONT_XS, it[2u * i + 1u]);
+        w += text_w(&FONT_XS, "[]") + text_w(&FONT_XS, it[2u * i]) + 4 + text_w(&FONT_XS, it[2u * i + 1u]);
     gap = n > 1u ? (236 - w) / (int32_t)(n - 1u) : 0;
-    gap = gap < 2 ? 2 : gap > 16 ? 16 : gap;
+    gap = gap < 2 ? 2 : gap;
     for (i = 0; i < n; i++)
         x = help_item(x, y, it[2u * i], it[2u * i + 1u]) - 12 + gap;
 }
@@ -2189,7 +2189,7 @@ static void draw_save(void)
                     cv_text(4, 46, &FONT_XS, "DELETE THIS PRESET?", C_WHITE);
                     help_row(62, DEL, 2);
                 } else {
-                    static const char *const IT[6] = {"SAVE", "SAVE PRESET", "PLAY", "LOAD", "OCT-", "DELETE"};
+                    static const char *const IT[6] = {"SAVE", "SAVE", "PLAY", "LOAD", "OCT-", "DELETE"};
                     help_row(56, IT, 3);
                 }
             }

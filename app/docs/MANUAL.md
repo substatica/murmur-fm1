@@ -188,7 +188,7 @@ DEEP) and your own. A preset glides in over OPTIONS' GLIDE time.
 Press SAVE for your 16 user preset slots. Turn SELECT to pick one. PLAY loads it, OCT− deletes it (press OCT− again to
 confirm), and SAVE again names it and saves it there. HOME leaves.
 
-![The user presets: U01 to U05, and the help: SAVE save preset, PLAY load, OCT− delete](img/screen-save.png "SAVE")
+![The user presets: U01 to U05, and the help: SAVE save, PLAY load, OCT− delete](img/screen-save.png "SAVE")
 
 To name a preset, type on the keys (A to Z from F3, a space on the top key), or turn K1 for the letter and K2 to move
 the cursor. OCT+ erases. SAVE saves, and HOME goes back without saving.
