@@ -27,7 +27,7 @@ its stereo position, amber birds are sounding a grain.*
 ## Playing it
 
 HOME goes back to the GRAIN page; hold it for OPTIONS: INPUT (switches the USB port to host mode for an interface;
-it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (after 30 s untouched the screen shows the flock alone, the flock over the window's waveform, or the whole view; any touch wakes it), KEY SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters. The pages follow the buttons: HOME GRAIN, FX, SEL FLOCK, ENV,
+it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (untouched a while, the screen shows the flock alone, the flock over the window's waveform, or the whole view; any touch wakes it), SAVER AFTER (how long: 10 s to 10 min), KEY SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters. The pages follow the buttons: HOME GRAIN, FX, SEL FLOCK, ENV,
 LFO, EDIT MOTION, GLO GLOBAL (FX again: its next row); SELECT scrolls them, and ALGO scrolls a page's rows (FX:
 REVERB, DELAY, DRIVE, CHORUS, ARP; FLOCK: SPECIES). DRIVE has four TYPEs (SOFT, HARD, FOLD, BITS) and a TONE; the LFO moves
 any parameter you pick (DEST), the effects' too, or the grains' level (GRAIN LVL: a tremolo), with one of six SHAPEs (SINE, TRI, SAW, SQUARE, S+H, DRIFT). SPECIES changes how the flock flies, after real birds: STARLING (murmuration with agitation
@@ -35,7 +35,7 @@ waves), DUNLIN (flash turns), GOOSE (a V flying across and off, then back the ot
 SWALLOW (a funnel spiralling into the roost). GLOBAL has the input's GAIN (-24 to +24 dB), FDBK, MIX and QUAL. ENV is each grain's
 envelope: FADE IN, FADE OUT and CURVE. PRESET steps
 through the presets: ten factory ones (VAST is the longest grains with reverb and delay at full) and your own. SAVE
-lists the user presets: PLAY loads one, OCT- deletes it, REC names it (on the keys) and saves there. Your settings are kept by
+lists the user presets: PLAY loads one, OCT- deletes it, SAVE again names it (on the keys) and saves there. Your settings are kept by
 themselves. REC freezes the buffer, PLAY fires a grain, ARP arpeggiates the grains (FX's ARP row: RATE, INTERVAL such as octaves, 5ths or chords, and DIR), SEQ rolls a random sound, and held keys stream grains at their pitch (a chord plays each note; KEY SCALE in OPTIONS keeps them in key). Full list:
 [docs/DESIGN.md §5](docs/DESIGN.md#5-controls-and-screen).
 

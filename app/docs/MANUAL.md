@@ -185,13 +185,13 @@ Its settings are on FX's ARP row:
 Turn PRESET to step through ten factory presets (MURMUR, VAST, SHIMMER, GLASS, DRIFT, TIDE, PULSE, SWARM, ORBIT,
 DEEP) and your own. A preset glides in over OPTIONS' GLIDE time.
 
-Press SAVE for your 16 user preset slots. Turn SELECT to pick one. PLAY loads it, OCT− deletes it (REC confirms), and
-REC names it and saves it there.
+Press SAVE for your 16 user preset slots. Turn SELECT to pick one. PLAY loads it, OCT− deletes it (press OCT− again to
+confirm), and SAVE again names it and saves it there. HOME leaves.
 
-![The user presets: U01 to U05, and the help: REC save here, PLAY load, OCT− delete, SAVE exit](img/screen-save.png "SAVE")
+![The user presets: U01 to U05, and the help: SAVE here, PLAY load, OCT− delete, HOME exit](img/screen-save.png "SAVE")
 
 To name a preset, type on the keys (A to Z from F3, a space on the top key), or turn K1 for the letter and K2 to move
-the cursor. OCT+ erases. REC saves, and SAVE goes back without saving.
+the cursor. OCT+ erases. SAVE saves, and HOME goes back without saving.
 
 You don't need to save your settings. murmur keeps the sound and the options by itself a few seconds after you stop
 changing them, and the next power-on starts where you left off (unless RESTORE is off).
@@ -202,14 +202,15 @@ changing them, and the next power-on starts where you left off (unless RESTORE i
 
 Hold HOME. Turn SELECT to pick a row and any knob to change it. HOME goes back.
 
-![OPTIONS: INPUT, BIRDS, COLOR, SAVER, KEY SCALE, PRESETS](img/screen-options.png "OPTIONS")
+![OPTIONS: INPUT, BIRDS, COLOR, SAVER, SAVER AFTER, KEY SCALE](img/screen-options.png "OPTIONS")
 
 | Option | What it does |
 | --- | --- |
 | INPUT | COMPUTER or INTERFACE (an audio interface plugged into the FM-1). Never kept: the FM-1 starts in COMPUTER. |
 | BIRDS | FREE: the flock may swoop out of the window and back. INSIDE: it stays in. |
 | COLOR | The screen's accent: GREEN, AMBER, CYAN, RED or MONO. |
-| SAVER | After 30 s untouched: OFF, FLOCK (the birds alone), WAVE+FLOCK (the birds over the window's waveform) or FULL (the whole view, full screen). Any touch wakes it. |
+| SAVER | After SAVER AFTER untouched: OFF, FLOCK (the birds alone), WAVE+FLOCK (the birds over the window's waveform) or FULL (the whole view, full screen). Any touch wakes it. |
+| SAVER AFTER | How long untouched before the saver shows: 10 s, 30 s (at first), 1, 2, 5 or 10 min. |
 | KEY SCALE | What the keys play: CHROM, MAJOR, MINOR, PENTA, MIN PENTA, 4TH+5TH or 5TH+OCT. |
 | PRESETS | What the PRESET knob steps through: FACTORY, FACTORY+USER, USER or USER+FACTORY. |
 | GLIDE | How long a preset takes to glide in: OFF to 10 s. |

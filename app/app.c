@@ -21,16 +21,18 @@
  *   HOME        the GRAIN page; held: OPTIONS (SELECT a row, any knob its value, HOME back): INPUT
  *               (COMPUTER / INTERFACE: USB host mode, an audio interface plugged into the FM-1; never kept),
  *               BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the
- *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (after 30 s untouched, the whole screen: the
- *               FLOCK alone, WAVE+FLOCK over the window's waveform, or FULL, the view; OFF; a touch only wakes it), KEY SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
+ *               screen's accent: GREEN, AMBER, CYAN, RED, MONO), SAVER (untouched a while, the whole screen: the
+ *               FLOCK alone, WAVE+FLOCK over the window's waveform, or FULL, the view; OFF; a touch only wakes it),
+ *               SAVER AFTER (10 s .. 10 min; 30 s at first), KEY SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACTORY+USER, USER,
  *               USER+FACTORY), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
  *               was left, LAST; OFF: as MURMUR), MIDI CH
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
  *               cloud at PITCH; OPTIONS' KEY SCALE maps the keys to a scale or to intervals
  *   OCT- OCT+   the keys' octave                  SAVE            the user presets, listed: SELECT a slot, PLAY
- *               loads it, OCT- deletes it (REC confirms), REC names it and saves there (the keys type A..Z, the top
- *               key a space; K1 the letter, K2 the cursor, OCT+ erases; REC saves, SAVE cancels); SAVE or HOME back.
+ *               loads it, OCT- deletes it (OCT- again confirms), SAVE again names it and saves there (the keys type
+ *               A..Z, the top key a space; K1 the letter, K2 the cursor, OCT+ erases; SAVE saves, HOME cancels);
+ *               HOME back.
  *               The sound and options are kept by themselves
  *   MIDI        notes as the keys; CC 20..62 the parameters in enum order (48 SPECIES, 49.. DRIVE, CHORUS, LFO, 60.. ARP); CC 64 (sustain)
  *               FREEZE; program change 0..9 the factory presets, 10..25 the user ones
@@ -159,11 +161,17 @@ typedef struct {
                                               * by default) */
     uint8_t arp_iv;                          /* (MRME's OPTIONS' ARP, now ARP's INTERVAL: unused) */
     uint8_t arp;                             /* ARP (the button): on */
+    uint8_t saver_t;                         /* OPTIONS' SAVER AFTER: SAVER_S's (0: 30 s). (In what was the struct's
+                                              * padding, saved as 0: MRMF settings from before it load as 30 s) */
 } settings_t;
 /* OPTIONS' SAVER: what the screen saver shows (FLOCK first: 0, as the old ON was) */
 enum { SV_FLOCK, SV_OFF, SV_WAVE, SV_FULL };
 static const char *const SAVER_NAME[4] = {"FLOCK", "OFF", "WAVE+FLOCK", "FULL"};
-#define SET_TAIL 14u                         /* (the fields after v, octave .. arp: a byte each, in this order) */
+/* OPTIONS' SAVER AFTER: how long untouched before the saver shows (30 s first: 0, as before it was an option) */
+#define NSAVER_T 6u
+static const uint16_t SAVER_S[NSAVER_T] = {30, 10, 60, 120, 300, 600};
+static const char *const SAVER_T_NAME[NSAVER_T] = {"30 s", "10 s", "1 min", "2 min", "5 min", "10 min"};
+#define SET_TAIL 15u                         /* (the fields after v, octave .. arp: a byte each, in this order) */
 static settings_t set;
 /* "LAST": the settings saved by themselves, SAVE_IDLE_MS after the last change and SAVE_EVERY_MS at most apart (each
  * save erases a flash sector: a pair of them takes ~100,000 each); what a power cut takes is that last stretch */
@@ -554,6 +562,7 @@ static void settings_defaults(void)
     set.accent = APP_PALETTE;
     set.arp_iv = 0;
     set.arp = 0;
+    set.saver_t = 0;
 }
 
 static void sound_defaults(void)             /* RESTORE off: power-on as MURMUR, the options (and GAIN) kept */
@@ -622,7 +631,7 @@ static void settings_load(void)
     ok = got == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 &&
          set.page < NPAGES && set.contain <= 1u && set.midi_ch <= 16u && set.saver_off <= 3u &&
          set.scale < NSCALES && set.scroll < 4u && set.glide <= 20u && set.restore <= 1u && set.edited <= 1u &&
-         set.accent < NPALETTES && set.arp <= 1u &&
+         set.accent < NPALETTES && set.arp <= 1u && set.saver_t < NSAVER_T &&
          (set.preset < NFACT || (set.preset >= PRE_USER && set.preset < PRE_USER + NUSER) || set.preset == NO_PRESET ||
           set.preset == PRE_RANDOM);
     for (i = 0; ok && i < NP; i++)
@@ -1292,10 +1301,10 @@ static void midi(void)
  * (or a page's button) goes back. INPUT is the USB host mode, never kept (power-on is always the computer); the rest
  * are kept by themselves (LAST, with the sound) */
 #define HOME_HOLD_MS 600u
-enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE, OPT_MIDI,
-       OPT_STATUS, NOPT };
-static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "KEY SCALE", "PRESETS", "GLIDE",
-                                            "RESTORE", "MIDI CH", "STATUS"};
+enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SAVER_T, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE,
+       OPT_MIDI, OPT_STATUS, NOPT };
+static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SAVER AFTER", "KEY SCALE",
+                                            "PRESETS", "GLIDE", "RESTORE", "MIDI CH", "STATUS"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -1307,6 +1316,7 @@ static void opt_text(uint32_t o, char *b)
     case OPT_INPUT: text_cat(b, plat_usb_host_state() == USBH_OFF ? "COMPUTER" : "INTERFACE"); break;
     case OPT_BIRDS: text_cat(b, set.contain ? "INSIDE" : "FREE"); break;
     case OPT_SAVER: text_cat(b, SAVER_NAME[set.saver_off & 3u]); break;
+    case OPT_SAVER_T: text_cat(b, SAVER_T_NAME[set.saver_t < NSAVER_T ? set.saver_t : 0]); break;
     case OPT_COLOR: text_cat(b, PALETTES[set.accent % NPALETTES].name); break;
     case OPT_STATUS: {                       /* (read only) the render's load, the dropouts and the flash erases that
                                               * held the sound, since power-on: for chasing crackles */
@@ -1396,6 +1406,15 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
         set.saver_off = ORDER[c];
         break;
     }
+    case OPT_SAVER_T: {                      /* in the order shown: 10 s, 30 s, 1, 2, 5, 10 min */
+        static const uint8_t ORDER[NSAVER_T] = {1, 0, 2, 3, 4, 5}, AT[NSAVER_T] = {1, 0, 2, 3, 4, 5};
+        int32_t c = clamp((int32_t)AT[set.saver_t < NSAVER_T ? set.saver_t : 0] + (e > 0 ? 1 : -1), 0,
+                          (int32_t)NSAVER_T - 1);
+        if (ORDER[c] == set.saver_t)
+            return;
+        set.saver_t = ORDER[c];
+        break;
+    }
     case OPT_BIRDS:
         if (set.contain == (e > 0))
             return;
@@ -1428,11 +1447,11 @@ static void opt_row(int32_t e)               /* SELECT on the options: the row, 
 }
 
 /* --------------------------------------------------------- SAVE screen --- */
-/* SAVE: the user presets, listed. SELECT a slot; PLAY loads it; OCT- deletes it (REC confirms, anything else
- * cancels); REC names it and saves the sound there: the name screen, where the keys type A..Z and a space (the top
- * key), as the Deluge types on its pads; K1 turns the letter under the cursor through all of CHARS, as norns' text
- * entry scrolls them; K2 moves the cursor; OCT+ deletes the letter before it; REC saves, SAVE goes back to the list
- * (docs/SOURCES.md 17, 18). SAVE or HOME on the list: back */
+/* SAVE: the user presets, listed. SELECT a slot; PLAY loads it; OCT- deletes it (OCT- again confirms, anything
+ * else cancels); SAVE again names it and saves the sound there: the name screen, where the keys type A..Z and a space
+ * (the top key), as the Deluge types on its pads; K1 turns the letter under the cursor through all of CHARS, as
+ * norns' text entry scrolls them; K2 moves the cursor; OCT+ deletes the letter before it; SAVE saves, HOME goes back
+ * to the list (docs/SOURCES.md 17, 18). HOME on the list: back */
 static const char CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+.!#&'/";
 static struct {
     uint8_t on, naming, slot, cur, del_ask;
@@ -1454,7 +1473,7 @@ static void save_open(int on)                /* the list, or back from it */
             ;                                /* .. else the first free one */
 }
 
-static void name_open(void)                  /* REC on the list: the name, from the slot's (or the preset loaded) */
+static void name_open(void)                  /* SAVE on the list: the name, from the slot's (or the preset loaded) */
 {
     uint32_t i, n;
     char nm[NAME_LEN + 1];
@@ -1516,7 +1535,7 @@ static void save_button(uint32_t k)          /* a button pressed on the SAVE scr
 {
     if (sv.naming) {
         switch (k) {
-        case B_REC:
+        case B_SAVE:
             save_write();
             sv.naming = 0;
             break;
@@ -1529,7 +1548,6 @@ static void save_button(uint32_t k)          /* a button pressed on the SAVE scr
                 sv.cur--;
             }
             break;
-        case B_SAVE:
         case B_HOME:
             sv.naming = 0;                   /* (back to the list, nothing saved) */
             break;
@@ -1539,14 +1557,14 @@ static void save_button(uint32_t k)          /* a button pressed on the SAVE scr
     }
     if (sv.del_ask) {
         sv.del_ask = 0;
-        if (k == B_REC)
+        if (k == B_OCTDN)
             save_delete();
         else
             app_say("NOT DELETED", "");
         return;
     }
     switch (k) {
-    case B_REC: name_open(); break;
+    case B_SAVE: name_open(); break;
     case B_PLAY:
         if (user_used(sv.slot))
             preset_load(PRE_USER + sv.slot);
@@ -1557,7 +1575,6 @@ static void save_button(uint32_t k)          /* a button pressed on the SAVE scr
         if (user_used(sv.slot))
             sv.del_ask = 1;
         break;
-    case B_SAVE:
     case B_HOME: save_open(0); break;
     default: break;
     }
@@ -1589,12 +1606,11 @@ static int32_t enc_read(int id)
 }
 
 /* ---------------------------------------------------------- screen saver --- */
-/* After SAVER_MS with no key, button or knob touched (MIDI does not count: a sequencer may play it for hours), the
+/* After OPTIONS' SAVER AFTER (SAVER_S) with no key, button or knob touched (MIDI does not count: a sequencer may play it for hours), the
  * whole screen shows, by OPTIONS' SAVER: FLOCK, the flock alone, as the view draws it (across, its place in the
  * window, newest right; down, its stereo place); WAVE+FLOCK, the same over the window's stretch of the buffer, its
  * waveform the screen's height; FULL, the view itself the whole screen (all of the buffer, the window on it, the
  * flock). The next touch only wakes the screen (that press or turn does nothing else) */
-#define SAVER_MS 30000u
 static float glow[GR_MAX_GRAINS];
 static void glow_step(const gr_bird_t *b, uint32_t nb);
 static void birds_draw(const gr_bird_t *b, uint32_t nb, const int32_t *bx, const int32_t *by, const float *gl);
@@ -2081,7 +2097,20 @@ static int32_t help_item(int32_t x, int32_t y, const char *btn, const char *what
     x = cv_text(x, y, &FONT_XS, "[", C_HI);
     x = cv_text(x, y, &FONT_XS, btn, C_HI);
     x = cv_text(x, y, &FONT_XS, "]", C_HI);
-    return cv_text(x + 4, y, &FONT_XS, what, C_WHITE) + 12;
+    return cv_text(x + 2, y, &FONT_XS, what, C_WHITE) + 12;
+}
+
+/* a row of help items (button, what, ..: n pairs) across the screen, the space between them shared out */
+static void help_row(int32_t y, const char *const *it, uint32_t n)
+{
+    int32_t w = 0, gap, x = 2;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        w += text_w(&FONT_XS, "[]") + text_w(&FONT_XS, it[2u * i]) + 2 + text_w(&FONT_XS, it[2u * i + 1u]);
+    gap = n > 1u ? (236 - w) / (int32_t)(n - 1u) : 0;
+    gap = gap < 2 ? 2 : gap > 16 ? 16 : gap;
+    for (i = 0; i < n; i++)
+        x = help_item(x, y, it[2u * i], it[2u * i + 1u]) - 12 + gap;
 }
 
 /* SAVE: the user slots (five, round the one chosen) and the buttons' help; naming: the name (a cell a letter, the
@@ -2120,8 +2149,8 @@ static void draw_save(void)
         help_item(x, 4, "K1", "PICK CHARACTER");
         x = help_item(4, 24, "K2", "MOVE CURSOR");
         help_item(x, 24, "OCT+", "ERASE");
-        x = help_item(4, 50, "REC", "SAVE");
-        help_item(x, 50, "SAVE", "CANCEL");
+        x = help_item(4, 50, "SAVE", "SAVE");
+        help_item(x, 50, "HOME", "CANCEL");
         cv_blit(0, 120u);
         return;
     }
@@ -2156,14 +2185,13 @@ static void draw_save(void)
             }
             if (i == 1u) {
                 if (sv.del_ask) {
-                    cv_text(4, 48, &FONT_XS, "DELETE THIS PRESET?", C_WHITE);
-                    x = help_item(4, 64, "REC", "DELETE");
-                    help_item(x, 64, "ANY OTHER", "KEEP");
+                    static const char *const DEL[4] = {"OCT-", "DELETE", "ANY OTHER", "KEEP"};
+                    cv_text(4, 46, &FONT_XS, "DELETE THIS PRESET?", C_WHITE);
+                    help_row(62, DEL, 2);
                 } else {
-                    x = help_item(4, 48, "REC", user_used(sv.slot) ? "SAVE OVER" : "SAVE HERE");
-                    x = help_item(x, 48, "PLAY", "LOAD");
-                    x = help_item(4, 64, "OCT-", "DELETE");
-                    help_item(x, 64, "SAVE", "EXIT");
+                    const char *it[8] = {"SAVE", user_used(sv.slot) ? "OVER" : "HERE", "PLAY", "LOAD",
+                                         "OCT-", "DEL", "HOME", "EXIT"};
+                    help_row(56, it, 4);
                 }
             }
             cv_blit(0, i == 0u ? VIEW_Y : 120u);
@@ -2427,7 +2455,7 @@ void app_frame(void)
             return;
         ui.wake_clear = 0;                   /* (woken just now, in this frame) */
         lcd_fill(0, 0, 240, 240, C_BLACK);
-    } else if (set.saver_off != SV_OFF && now - ui.touched >= SAVER_MS) {
+    } else if (set.saver_off != SV_OFF && now - ui.touched >= SAVER_S[set.saver_t < NSAVER_T ? set.saver_t : 0] * 1000u) {
         ui.saver = 1;
         lcd_fill(0, 0, 240, 240, C_BLACK);
         return;
