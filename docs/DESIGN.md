@@ -158,7 +158,10 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   it, so turns lag and sweep through the flock. A roost round the wandering attractor turns back the birds heading
   out of it. Tuned on `tests/render`'s trace: polarisation ~0.85 (real starlings ~0.96; the old boids flock ~0.8),
   out of sight ~10% as before. The radius and the bank use GOOSE's two per-bird arrays (reset when the species
-  changes): no RAM. Pearce et al.'s projection rule (steering toward the flock's edges against the sky) was read and
+  changes): no RAM. Each bird reacts every fourth flock step (~12 ms; StarDisplay's reaction time is 50 ms), a
+  quarter of them each step, its steering kept meanwhile in FWD / REV's two per-bird arrays (unused while the flock
+  flies): working out all 24 every step cost the render ~35% more than the boids (on the PC), enough with USB host
+  input (its receive runs in the render) to overrun and drop packets on the FM-1; now as the other species. Pearce et al.'s projection rule (steering toward the flock's edges against the sky) was read and
   left out: it sorts each bird's view every step and its findings are for flocks of hundreds. Every 4–10 s, an
   agitation wave, a band of birds skittering side to side that sweeps across the
   flock (its grains flutter across the stereo field). **DUNLIN**: tight and fast, turning all at once every 1.5–3 s:

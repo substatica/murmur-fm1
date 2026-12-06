@@ -65,7 +65,9 @@ static struct {
     float sm;
     float off[FL_N], hgt[FL_N];                   /* GOOSE: each follower's lazy drift from its place in the V.
                                                    * STARLING: each bird's interaction radius, and its bank (sin, + left) */
-    float st_o[FL_N], st_y[FL_N];                 /* FWD / REV: each star's place round the playhead (-1 .. 1), pan */
+    float st_o[FL_N], st_y[FL_N];                 /* FWD / REV: each star's place round the playhead (-1 .. 1), pan.
+                                                   * STARLING, free (never at once): each bird's steering, x and y, as
+                                                   * last worked out (ST_EVERY) */
     int8_t st_v[FL_N];                            /* .. its speed against the playhead (+-127: +-0.7; 0: to place) */
     float sweep_s;                                /* SPEED: one sweep of the window, seconds */
     float play_x;                                 /* the playhead, -1 (newest edge) .. +1 (oldest) */
@@ -86,6 +88,8 @@ static struct {
                                                    * height in and out) */
     uint8_t g_on;                                 /* .. 0: not flying passes yet (the next starts one, the V placed) */
     uint8_t sp_was;                               /* the species last step (a change: off, hgt afresh) */
+    uint8_t st_ok, st_ph;                         /* STARLING: the steering in st_o / st_y is current (0: all afresh
+                                                   * next step), and which quarter of the birds works theirs out next */
     float roost_u, roost_a;                       /* SWALLOW: how far down the funnel (0..1, round), its turn */
     float vmax;                                   /* (this step's top speed) */
 } F;
@@ -170,6 +174,7 @@ static void flock_init(uint32_t seed)
     F.species = 0;
     F.leader = F.sp_n = F.g_on = 0;
     F.sp_was = 0xFFu;
+    F.st_ok = F.st_ph = 0;
     F.g_d = F.g_u = F.g_wait = 0.0f;
     for (i = 0; i < FL_N; i++)
         F.slot[i] = F.at[i] = (uint8_t)i;
@@ -866,6 +871,7 @@ static int sp_target(uint32_t i, float *tx, float *ty)
 #ifndef ST_ROLL_OUT
 #define ST_ROLL_OUT 4.0f
 #endif
+#define ST_EVERY 4u                              /* flock steps between a bird's reactions (each step a quarter react) */
 static void star_accel(uint32_t i, float vmax, float dt, float *ax, float *ay)
 {
     const bird_t *b = &F.b[i];
@@ -982,8 +988,9 @@ static void star_accel(uint32_t i, float vmax, float dt, float *ax, float *ay)
 static void flock_step(float swirl)
 {
     float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT, sm, tg[FL_N][3];
-    uint32_t i, j, s0, s1;
+    uint32_t i, j, s0, s1, star;
     if (F.motion != FL_FLOCK) {                   /* a playhead, not the flock (FORM and MORPH wait) */
+        F.st_ok = 0;                              /* (st_o / st_y are the stars' now) */
         fl_motion_step(swirl, dt);
         return;
     }
@@ -991,6 +998,7 @@ static void flock_step(float swirl)
         fl_auto_step(F.morph, dt);
     fl_formation(F.morph, &F.strength, &s0, &s1, &sm);
     if (swirl <= 0.001f) {                        /* frozen in place; a formation still taken, still */
+        F.st_ok = 0;                              /* (moving again: the steering afresh) */
         if (F.strength > 0.0f) {
             fl_targets(s0, s1, sm, tg);
             for (i = 0; i < FL_N; i++) {
@@ -1036,6 +1044,9 @@ static void flock_step(float swirl)
         F.sp_was = F.species;
     }
     sp_prep(swirl, dt);
+    star = F.species == SP_STARLING && F.strength < 0.01f;
+    if (!star)
+        F.st_ok = 0;
     for (i = 0; i < FL_N; i++) {
         cx += F.b[i].x;
         cy += F.b[i].y;
@@ -1052,9 +1063,16 @@ static void flock_step(float swirl)
         float sx = 0.0f, sy = 0.0f, lo = F.contain ? 0.7f : 0.85f, kw = F.contain ? 14.0f : 18.0f;
         if (F.species == SP_GOOSE && F.strength < 0.5f)
             kw = 0.0f;                            /* (GOOSE flies its passes off the window and back, whatever BIRDS) */
-        if (F.species == SP_STARLING && F.strength < 0.01f) {   /* STARLING, free: StarDisplay's rules (above) */
+        if (star) {                               /* STARLING, free: StarDisplay's rules (above) */
             float ax, ay, ex = 0.0f, ey = 0.0f;
-            star_accel(i, vmax, dt, &ax, &ay);
+            if (!F.st_ok || i % ST_EVERY == F.st_ph) {   /* (a quarter of them each step: each reacts every ST_EVERY
+                                                          * steps, ~12 ms, StarDisplay's being 50; the render's load
+                                                          * spread, not all 24 at once) */
+                star_accel(i, vmax, dt * (float)ST_EVERY, &F.st_o[i], &F.st_y[i]);
+                F.st_v[i] = 0;                    /* (FWD / REV, later: this star placed afresh) */
+            }
+            ax = F.st_o[i];
+            ay = F.st_y[i];
             sp_force(i, b, &ex, &ey);             /* (its agitation wave) */
             b->vx += (ax + ex * k) * dt;
             b->vy += (ay + ey * k) * dt;
@@ -1161,6 +1179,10 @@ static void flock_step(float swirl)
             if (b->y > lim) b->y = lim, b->vy = b->vy > 0.0f ? 0.0f : b->vy;
             if (b->y < -lim) b->y = -lim, b->vy = b->vy < 0.0f ? 0.0f : b->vy;
         }
+    }
+    if (star) {                                   /* (STARLING: the next quarter next step) */
+        F.st_ok = 1;
+        F.st_ph = (uint8_t)((F.st_ph + 1u) % ST_EVERY);
     }
 }
 
