@@ -2075,13 +2075,13 @@ static void draw_options(void)
     }
 }
 
-/* a help item: the button (or control) as a tag, dark on orange, then what it does; the x after it */
+/* a help item: the button (or control) in brackets, highlighted, then what it does; the x after it */
 static int32_t help_item(int32_t x, int32_t y, const char *btn, const char *what)
 {
-    int32_t w = text_w(&FONT_XS, btn);
-    cv_rect(x, y - 1, w + 6, 13, C_HI);
-    cv_text(x + 3, y, &FONT_XS, btn, C_BLACK);
-    return cv_text(x + w + 10, y, &FONT_XS, what, C_WHITE) + 12;
+    x = cv_text(x, y, &FONT_XS, "[", C_HI);
+    x = cv_text(x, y, &FONT_XS, btn, C_HI);
+    x = cv_text(x, y, &FONT_XS, "]", C_HI);
+    return cv_text(x + 4, y, &FONT_XS, what, C_WHITE) + 12;
 }
 
 /* SAVE: the user slots (five, round the one chosen) and the buttons' help; naming: the name (a cell a letter, the
