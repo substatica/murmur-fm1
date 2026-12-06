@@ -109,7 +109,9 @@ Five rows, each with its own name in the header.
 
 The second row is **SPECIES**, how the flock flies, after real birds:
 
-- **STARLING**: a murmuration, with agitation waves skittering across it now and then.
+- **STARLING**: a murmuration, after a scientific model of real starling flocks: each bird follows its seven or so
+  nearest neighbours and banks into its turns, so turns sweep through the flock. Agitation waves skitter across it
+  now and then.
 - **DUNLIN**: a tight flock that turns all at once, flashing louder as it turns.
 - **GOOSE**: a loose V that flies across the window and off the other side, then comes back the other way. The grains
   come down the V from its point, like a strum. It's silent while it's out of sight.

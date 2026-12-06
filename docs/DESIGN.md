@@ -104,7 +104,8 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   (cohesion, alignment, separation), plus a wandering attractor, a turning force that makes the flock wheel, soft
   walls and a little noise. **SWIRL** scales the forces and top speed: 0 freezes the flock's shape, 1 makes it fast
   and restless. The weights were tuned by eye on `tests/render`'s flock trace into a loose, wheeling sheet that
-  stretches and compresses. Cost: one update per 128 frames (~344 Hz), O(n²) separation over 24 birds.
+  stretches and compresses. Cost: one update per 128 frames (~344 Hz), O(n²) separation over 24 birds. STARLING
+  (the default species) flies by its own rules instead, after Hemelrijk's StarDisplay model (see SPECIES).
 - **FORM** (the flock in 3D): the birds get a depth. The first eighth of the knob draws them from the free flock into
   a formation; the rest morphs continuously through **SPHERE** (a Fibonacci spiral), **TORUS** (a coil five times
   round a ring), **HELIX** (two strands), **KNOT** (a trefoil), **CUBE** (corners, edges, faces), **LISSAJOUS**
@@ -148,7 +149,18 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   MIX, FEEDBACK, the reverb's amount and the delay's time glide too.
 - **SPECIES** (FLOCK's second row; MODE MURMUR; it gives way as FORM draws the flock into a formation): how the free
   flock flies, after what is known of each species' flocks (docs/SOURCES.md 19), simplified. **STARLING**: the
-  murmuration, and every 4–10 s an agitation wave, a band of birds skittering side to side that sweeps across the
+  murmuration, flown by the rules of Hildenbrandt, Carere and Hemelrijk's StarDisplay model (docs/SOURCES.md 21),
+  flat and simplified for 24 birds. Each bird heeds its 6.5 nearest neighbours however far they are (Ballerini's
+  topological range, by a radius each bird adapts). It keeps apart from them (all round, a half-bell falling from a
+  hard core), aligns with and is drawn to those it can see (not the 90° behind it), drawn the harder the further out
+  at the flock's edge it is (so the edges are dense). It flies at a cruise speed and turns by banking: the steering's
+  sideways part rolls it (quickly in, slower back to level, quicker the faster it flies) and the bank's lift turns
+  it, so turns lag and sweep through the flock. A roost round the wandering attractor turns back the birds heading
+  out of it. Tuned on `tests/render`'s trace: polarisation ~0.85 (real starlings ~0.96; the old boids flock ~0.8),
+  out of sight ~10% as before. The radius and the bank use GOOSE's two per-bird arrays (reset when the species
+  changes): no RAM. Pearce et al.'s projection rule (steering toward the flock's edges against the sky) was read and
+  left out: it sorts each bird's view every step and its findings are for flocks of hundreds. Every 4–10 s, an
+  agitation wave, a band of birds skittering side to side that sweeps across the
   flock (its grains flutter across the stereo field). **DUNLIN**: tight and fast, turning all at once every 1.5–3 s:
   one bird turns and the turn spreads from it through the flock in under half a second; each bird flashes (its grains
   louder, from 0.7) as it turns. **GOOSE**: passes. A loose V (uneven spacing, each follower drifting lazily from its place, the arms opening and closing out of step) comes in from off the window on one side, flies straight across it on a gentle slant up or down the stereo field, and off the other side; a second or two after the last bird is out (silent then) it comes back the other way, as if it had turned round out of sight. FORWARD (toward the newest) then back, in turn, SWIRL their speed (a pass in ~10 s to 2 s). At each turn the lead passes on: the front bird of one arm (each arm in turn) takes the point, that arm moves up a place and the old leader goes to its back, no bird changing sides. GOOSE leaves the window whatever BIRDS says; the

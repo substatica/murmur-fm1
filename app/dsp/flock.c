@@ -7,7 +7,8 @@
  * (-1 left .. +1 right, scaled by SPREAD). Each new grain takes the next bird in turn: its x is where the grain
  * starts reading, its y the grain's pan. So the grains sound the flock's shape as it moves.
  *
- * The birds follow Reynolds' boids rules (cohesion, alignment, separation), each with its neighbours rather than
+ * STARLING (the default species) flies by its own rules, after the StarDisplay model (star_accel, below). The other
+ * species: the birds follow Reynolds' boids rules (cohesion, alignment, separation), each with its neighbours rather than
  * the whole flock (so turns and thickenings ripple through it), plus what makes a murmuration rather than a swarm: a
  * wandering attractor the flock chases, a turning force around it so the flock wheels, a minimum speed (they never
  * hover), and a little noise. No walls: the flock may swoop out past the window's edges (or the stereo field's) and
@@ -62,7 +63,8 @@ static struct {
     uint8_t contain;                              /* OPTIONS' BIRDS: 1 INSIDE (kept in the window), 0 FREE (may fly out) */
     uint8_t s0, s1;                               /* the formation's two shapes and their mix, as last targeted */
     float sm;
-    float off[FL_N], hgt[FL_N];                   /* GOOSE: each follower's lazy drift from its place in the V */
+    float off[FL_N], hgt[FL_N];                   /* GOOSE: each follower's lazy drift from its place in the V.
+                                                   * STARLING: each bird's interaction radius, and its bank (sin, + left) */
     float st_o[FL_N], st_y[FL_N];                 /* FWD / REV: each star's place round the playhead (-1 .. 1), pan */
     int8_t st_v[FL_N];                            /* .. its speed against the playhead (+-127: +-0.7; 0: to place) */
     float sweep_s;                                /* SPEED: one sweep of the window, seconds */
@@ -83,6 +85,7 @@ static struct {
                                                    * after it, its way: -1 FORWARD, toward the newest, +1 back; its
                                                    * height in and out) */
     uint8_t g_on;                                 /* .. 0: not flying passes yet (the next starts one, the V placed) */
+    uint8_t sp_was;                               /* the species last step (a change: off, hgt afresh) */
     float roost_u, roost_a;                       /* SWALLOW: how far down the funnel (0..1, round), its turn */
     float vmax;                                   /* (this step's top speed) */
 } F;
@@ -115,6 +118,17 @@ static float fl_sqrt(float v)                     /* Newton from a bit-level gue
     r = c.f;
     r = 0.5f * (r + v / r);
     return 0.5f * (r + v / r);
+}
+
+static float fl_rsqrt(float v)                    /* 1/sqrt(v), no division: a bit-level guess and two Newton steps
+                                                   * (error < 0.0005%); v > 0 */
+{
+    union { float f; uint32_t u; } c = {v};
+    float h = 0.5f * v, r;
+    c.u = 0x5F375A86u - (c.u >> 1);
+    r = c.f;
+    r *= 1.5f - h * r * r;
+    return r * (1.5f - h * r * r);
 }
 
 static void flock_init(uint32_t seed)
@@ -155,6 +169,7 @@ static void flock_init(uint32_t seed)
     F.tick = 0;
     F.species = 0;
     F.leader = F.sp_n = F.g_on = 0;
+    F.sp_was = 0xFFu;
     F.g_d = F.g_u = F.g_wait = 0.0f;
     for (i = 0; i < FL_N; i++)
         F.slot[i] = F.at[i] = (uint8_t)i;
@@ -519,8 +534,9 @@ static void fl_motion_step(float swirl, float dt)
 
 /* SPECIES: how the free flock flies (MODE MURMUR; it gives way as FORM draws the birds into a formation). From
  * what is known of each (docs/SOURCES.md 19), simplified:
- *   STARLING  the murmuration, and now and then an agitation wave: a band of birds skittering side to side sweeps
- *             across the flock (as when a falcon is near), the grains in it fluttering across the stereo field
+ *   STARLING  the murmuration, flown by the rules of Hemelrijk's StarDisplay model (star_accel), and now and then
+ *             an agitation wave: a band of birds skittering side to side sweeps across the flock (as when a falcon
+ *             is near), the grains in it fluttering across the stereo field
  *   DUNLIN    a tight, fast flock that turns all at once: one bird turns and the turn sweeps through the rest in
  *             well under a second; each bird flashes (its grains louder) as it turns
  *   GOOSE     a V, flying passes: in from off the window, across, off the other side, and back the other way;
@@ -795,6 +811,174 @@ static int sp_target(uint32_t i, float *tx, float *ty)
     return 0;
 }
 
+/* STARLING: the rules of Hildenbrandt, Carere and Hemelrijk's StarDisplay model (docs/SOURCES.md 21), written
+ * fresh, flat and much simplified for 24 birds:
+ *   - each bird heeds its ST_NC nearest neighbours, however near or far (Ballerini's topological range): its radius
+ *     of interaction (off[]) grows when it has fewer, shrinks when more;
+ *   - separation from those inside ST_RSEP, full inside a hard core, falling smoothly to nothing at ST_RSEP;
+ *   - cohesion and alignment with the neighbours it can see (not those in the 90 degrees behind it); cohesion
+ *     scaled by how far out at the flock's edge it is (its centrality: the length of the mean direction to the birds
+ *     within twice its radius; ~0 inside), so the edges are dense and the inside loose;
+ *   - its speed relaxed to a cruise speed (never below half of it), alignment turning it but never braking it;
+ *   - banked turns: the steering's sideways part does not turn it, it rolls it (hgt[], quickly in, slowly back to
+ *     level), and the bank's lift turns it, the more the faster it flies. So turns lag and sweep, and a turn passes
+ *     through the flock as one bird's bank follows another's;
+ *   - a roost: round the wandering attractor, a bird past ST_ROOST and heading out is turned sideways, the harder
+ *     the more directly it heads out (a pull would make a ball; a turn makes them wheel).
+ * The steering forces are about 1 at most (the paper's ~1 N), scaled by the lift: the accelerations, and so the
+ * shapes, are the same at any SWIRL, only faster */
+#ifndef ST_RX
+#define ST_RX 0.6f                               /* the roost's centre: the attractor, drawn in (it wanders wide) */
+#endif
+#ifndef ST_RY
+#define ST_RY 0.4f
+#endif
+#ifndef ST_NC
+#define ST_NC 6.5f                               /* neighbours heeded (Ballerini: 6 .. 7) */
+#endif
+#define ST_RMIN 0.06f                            /* (the radius's limits) */
+#define ST_RMAX 1.6f
+#define ST_RH 0.03f                              /* the hard core (a wingspan) */
+#ifndef ST_RSEP
+#define ST_RSEP 0.4f                             /* separation's reach */
+#endif
+#ifndef ST_ROOST
+#define ST_ROOST 0.25f                           /* the roost round the attractor */
+#endif
+#ifndef ST_TURN_R
+#define ST_TURN_R 0.25f                          /* the tightest turn, at cruise speed and full bank */
+#endif
+#ifndef ST_WS
+#define ST_WS 0.8f                               /* the weights: separation, alignment, cohesion, random */
+#endif
+#ifndef ST_WA
+#define ST_WA 5.0f
+#endif
+#ifndef ST_WC
+#define ST_WC 0.5f
+#endif
+#ifndef ST_WR
+#define ST_WR 0.04f
+#endif
+#ifndef ST_ROLL_IN
+#define ST_ROLL_IN 14.0f                         /* banking: rolling in, and out (per second) */
+#endif
+#ifndef ST_ROLL_OUT
+#define ST_ROLL_OUT 4.0f
+#endif
+static void star_accel(uint32_t i, float vmax, float dt, float *ax, float *ay)
+{
+    const bird_t *b = &F.b[i];
+    float sp = fl_sqrt(b->vx * b->vx + b->vy * b->vy), ex = 1.0f, ey = 0.0f, lx, ly, r = F.off[i], r2, d, t;
+    float sx = 0.0f, sy = 0.0f, cx = 0.0f, cy = 0.0f, gx = 0.0f, gy = 0.0f, hx = 0.0f, hy = 0.0f, fx, fy;
+    float v0 = 0.55f * vmax, lift = v0 * v0 / ST_TURN_R, cen, al, bank, want, rate, fwd, lat, q;
+    uint32_t j, n = 0, nc = 0, ng = 0, na = 0;
+    if (sp > 1e-6f)
+        ex = b->vx / sp, ey = b->vy / sp;
+    lx = -ey;                                    /* (its left) */
+    ly = ex;
+    r = r < ST_RMIN ? ST_RMIN : r > ST_RMAX ? ST_RMAX : r;
+    r2 = r * r;
+    for (j = 0; j < FL_N; j++) {
+        float qx = F.b[j].x - b->x, qy = F.b[j].y - b->y, d2 = qx * qx + qy * qy, ux, uy;
+        if (j == i || d2 > 4.0f * r2 || d2 < 1e-12f)
+            continue;
+        q = fl_rsqrt(d2);
+        d = d2 * q;
+        ux = qx * q;
+        uy = qy * q;
+        gx += ux;                                /* (centrality: all within twice the radius) */
+        gy += uy;
+        ng++;
+        if (d2 > r2)
+            continue;
+        n++;
+        if (d < ST_RSEP) {                       /* separation, all round */
+            t = d <= ST_RH ? 0.0f : (d - ST_RH) * (1.0f / (ST_RSEP - ST_RH));
+            t = 1.0f - t * t;
+            sx -= ux * t * t;
+            sy -= uy * t * t;
+        }
+        if (ux * ex + uy * ey < -0.7071f)        /* behind it: unseen */
+            continue;
+        q = F.b[j].vx * F.b[j].vx + F.b[j].vy * F.b[j].vy;
+        if (q > 1e-12f) {                        /* alignment: the headings it sees */
+            q = fl_rsqrt(q);
+            hx += F.b[j].vx * q;
+            hy += F.b[j].vy * q;
+            na++;
+        }
+        if (d > ST_RH) {                         /* cohesion: toward them (not those it is touching) */
+            cx += ux;
+            cy += uy;
+            nc++;
+        }
+    }
+    /* the radius, toward one holding ST_NC (StarDisplay adapts it each reaction time, ~50 ms) */
+    r *= 1.0f + (ST_NC - (float)n) * (1.0f / ST_NC) * dt * 4.0f;
+    F.off[i] = r < ST_RMIN ? ST_RMIN : r > ST_RMAX ? ST_RMAX : r;
+    fx = fy = 0.0f;
+    if (n > 0u) {
+        fx += sx / (float)n * ST_WS;
+        fy += sy / (float)n * ST_WS;
+    }
+    if (na > 0u) {                               /* (sideways only: turning to their heading, not braking) */
+        sp_unit(&hx, &hy);
+        q = (hx * lx + hy * ly) * ST_WA;
+        if (hx * ex + hy * ey < 0.0f)            /* (more than a right angle off: the whole turn's worth) */
+            q = q < 0.0f ? -ST_WA : ST_WA;
+        fx += lx * q;
+        fy += ly * q;
+    }
+    cen = ng > 0u ? fl_sqrt(gx * gx + gy * gy) / (float)ng : 1.0f;   /* (alone: all edge) */
+    if (nc > 0u) {
+        fx += cx / (float)nc * (0.15f + cen) * ST_WC;
+        fy += cy / (float)nc * (0.15f + cen) * ST_WC;
+    }
+    {                                            /* the roost: out past it and heading out, turned back */
+        float px = b->x - F.ax * ST_RX, py = b->y - F.ay * ST_RY, pr = fl_sqrt(px * px + py * py);
+        if (pr > ST_ROOST) {
+            float out = (px * ex + py * ey) / pr, k = (0.5f + 0.5f * out) * (0.6f + (pr - ST_ROOST) * 5.0f);
+            float side = px * lx + py * ly > 0.0f ? -1.0f : 1.0f;
+            fx += lx * side * k;
+            fy += ly * side * k;
+        }
+    }
+    if (F.contain) {                             /* INSIDE: turned back before the window's edges */
+        if (b->x > 0.7f) fx -= (b->x - 0.7f) * 8.0f;
+        if (b->x < -0.7f) fx -= (b->x + 0.7f) * 8.0f;
+        if (b->y > 0.7f) fy -= (b->y - 0.7f) * 8.0f;
+        if (b->y < -0.7f) fy -= (b->y + 0.7f) * 8.0f;
+    } else {                                     /* FREE: far out, drawn back */
+        if (b->x > 1.2f) fx -= (b->x - 1.2f) * 4.0f;
+        if (b->x < -1.2f) fx -= (b->x + 1.2f) * 4.0f;
+        if (b->y > 1.2f) fy -= (b->y - 1.2f) * 4.0f;
+        if (b->y < -1.2f) fy -= (b->y + 1.2f) * 4.0f;
+    }
+    fx += fl_rand() * ST_WR;                     /* (StarDisplay: a tenth of the steering, at random) */
+    fy += fl_rand() * ST_WR;
+    /* the flight: forward, a little of the steering's own part, and back to cruise speed (~0.3 s: StarDisplay's
+     * thrust against a drag that grows with speed holds them near it); sideways, the bank */
+    fwd = (fx * ex + fy * ey) * lift * 0.3f + (v0 - sp) * 3.0f;
+    if (sp < 0.5f * v0 && fwd < 0.0f)
+        fwd = 0.0f;                              /* (never slower than half: they never hover) */
+    al = fx * lx + fy * ly;                      /* (the turn it wants, as a share of the most the lift gives) */
+    q = sp / (v0 > 1e-6f ? v0 : 1e-6f);
+    q *= q;                                      /* (lift: as the speed squared) */
+    want = al / (q > 0.25f ? q : 0.25f);
+    want = want > 0.9f ? 0.9f : want < -0.9f ? -0.9f : want;
+    bank = F.hgt[i];
+    rate = want * bank >= 0.0f && want * want > bank * bank ? ST_ROLL_IN : ST_ROLL_OUT;   /* (rolling in: fast; out, or
+                                                   * over to the other side: slower, StarDisplay's 10 : 1, eased) */
+    rate *= v0 * (1.0f / 0.8f);                  /* (faster flight, quicker rolls: the same turns, sooner; 0.8 is
+                                                   * the cruise speed at SWIRL 0.5) */
+    bank += (want - bank) * (rate * dt < 1.0f ? rate * dt : 1.0f);
+    F.hgt[i] = bank;
+    lat = lift * q * bank;
+    *ax = ex * fwd + lx * lat;
+    *ay = ey * fwd + ly * lat;
+}
+
 static void flock_step(float swirl)
 {
     float cx = 0.0f, cy = 0.0f, mvx = 0.0f, mvy = 0.0f, vmax, k, dt = FL_DT, sm, tg[FL_N][3];
@@ -844,6 +1028,13 @@ static void flock_step(float swirl)
     F.ay = 0.5f * fl_sin(F.ph2);
     F.turn += (fl_sin(F.ph1 * 0.5f + F.ph2) - F.turn) * dt * 0.2f;
     F.vmax = vmax;
+    if (F.species != F.sp_was) {                  /* a new species: GOOSE's drifts, or STARLING's radii and banks */
+        for (i = 0; i < FL_N; i++) {
+            F.off[i] = F.species == SP_STARLING ? 0.4f : 0.0f;
+            F.hgt[i] = 0.0f;
+        }
+        F.sp_was = F.species;
+    }
     sp_prep(swirl, dt);
     for (i = 0; i < FL_N; i++) {
         cx += F.b[i].x;
@@ -861,6 +1052,19 @@ static void flock_step(float swirl)
         float sx = 0.0f, sy = 0.0f, lo = F.contain ? 0.7f : 0.85f, kw = F.contain ? 14.0f : 18.0f;
         if (F.species == SP_GOOSE && F.strength < 0.5f)
             kw = 0.0f;                            /* (GOOSE flies its passes off the window and back, whatever BIRDS) */
+        if (F.species == SP_STARLING && F.strength < 0.01f) {   /* STARLING, free: StarDisplay's rules (above) */
+            float ax, ay, ex = 0.0f, ey = 0.0f;
+            star_accel(i, vmax, dt, &ax, &ay);
+            sp_force(i, b, &ex, &ey);             /* (its agitation wave) */
+            b->vx += (ax + ex * k) * dt;
+            b->vy += (ay + ey * k) * dt;
+            sp = fl_sqrt(b->vx * b->vx + b->vy * b->vy);
+            if (sp > vmax * 1.5f) {               /* (a guard: the cruise speed holds it far below) */
+                b->vx *= vmax * 1.5f / sp;
+                b->vy *= vmax * 1.5f / sp;
+            }
+            goto fly;
+        }
         for (j = 0; j < FL_N; j++) {              /* its neighbours: separation, and where they are and go */
             float qx, qy, d2;
             if (j == i)
@@ -925,6 +1129,7 @@ static void flock_step(float swirl)
         }
         if (F.species == SP_GOOSE && i == F.leader && F.strength < 0.5f)
             goose_lead(b, dt);
+    fly:
         b->x += b->vx * dt;
         b->y += b->vy * dt;
         {                                         /* GOOSE, SWALLOW: drawn to its place in the V or the funnel */
@@ -978,6 +1183,11 @@ static float flock_gain(const bird_t *b, uint32_t i)   /* (i: the bird's number;
     float z = b->z < -1.0f ? -1.0f : b->z > 1.0f ? 1.0f : b->z, g = 1.0f - F.strength * 0.2f * (1.0f + z);
     if (F.motion != FL_FLOCK)                     /* FWD / REV: a far star quieter (0.7), a near one full */
         g = 0.85f - 0.15f * z;
+    if (F.species == SP_STARLING && F.motion == FL_FLOCK && F.strength < 0.01f) {   /* STARLING: a bird banked
+                                                   * into a turn louder (a turn swells through the flock) */
+        float bk = F.hgt[i] < 0.0f ? -F.hgt[i] : F.hgt[i];
+        g *= 0.8f + 0.4f * (bk > 0.5f ? 0.5f : bk);
+    }
     if (F.species == SP_DUNLIN && F.motion == FL_FLOCK) {   /* DUNLIN: dark (0.7) but for the flash of its turn */
         float t = F.sp_t - F.turn_t0 - (float)F.lag[i] * 0.01f, f = t < 0.0f ? 0.0f : 1.0f - t * 2.5f;
         g *= 0.7f + 0.3f * (f > 0.0f ? f : 0.0f) * (1.0f - F.strength) + 0.3f * F.strength;
