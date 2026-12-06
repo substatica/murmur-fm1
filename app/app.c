@@ -40,7 +40,7 @@
 #include "dsp/grain.h"
 
 #define RING_LOG2 17u                        /* 131072 samples, 256 KiB: 2.97 s at 44.1 kHz */
-static int16_t ring[1u << RING_LOG2] PLAT_POOL;
+static int16_t grain_ring[1u << RING_LOG2] PLAT_POOL;
 static int16_t reverb_buf[GR_REVERB_LEN] PLAT_POOL;   /* 32 KiB */
 #define DELAY_LOG2 15u                       /* 32768 samples, 64 KiB: 0.74 s; in RAM (the pool is full) */
 static int16_t delay_buf[1u << DELAY_LOG2];
@@ -643,13 +643,65 @@ static void settings_load(void)
 void app_init(void)
 {
     settings_load();
-    gr_init(ring, RING_LOG2, 0x4D75726Du);
+    gr_init(grain_ring, RING_LOG2, 0x4D75726Du);
     gr_fx_init(reverb_buf, delay_buf, DELAY_LOG2);
     params_apply();
     plat_usb_audio_route(1);                 /* the USB audio is the engine's input */
 }
 
 /* ----------------------------------------------------------------- audio --- */
+#ifdef PLAT_WEB
+/* the browser emulator (tools/build.py --web) has no USB audio, and murmur only plays what comes in: there a sound of
+ * its own stands in for the input, so the flock has something to fly through. Soft plucks on a pentatonic scale, one
+ * every 0.3-1.2 s (each a sine and its octave, dying away over ~2 s), over a quiet drone a fifth apart. The FM-1 never
+ * has it */
+#define DEMO_V 4u
+static struct {
+    float ph[DEMO_V], hz[DEMO_V], amp[DEMO_V], dph[2];
+    uint32_t next, rng, v;
+} demo = {{0}, {0}, {0}, {0}, 0, 0x1234567u, 0};
+static const int32_t *demo_in(uint32_t n)
+{
+    static int32_t buf[2u * APP_BLOCK];
+    static const float PENTA[10] = {220.0f, 261.63f, 293.66f, 329.63f, 392.0f, 440.0f, 523.25f, 587.33f, 659.26f,
+                                    783.99f};
+    const float tau = 6.2831853f, sr = 1.0f / 44100.0f, decay = 0.99997f;   /* (~2 s to near silence) */
+    uint32_t i, k;
+    if (n > APP_BLOCK)
+        n = APP_BLOCK;
+    for (i = 0; i < n; i++) {
+        float x = 0.0f;
+        if (demo.next == 0u) {               /* a new pluck */
+            demo.rng = demo.rng * 1664525u + 1013904223u;
+            k = demo.v++ % DEMO_V;
+            demo.hz[k] = PENTA[(demo.rng >> 8) % 10u];
+            demo.amp[k] = 0.22f;
+            demo.ph[k] = 0.0f;
+            demo.next = 13230u + (demo.rng >> 16) % 39690u;   /* 0.3 .. 1.2 s */
+        }
+        demo.next--;
+        for (k = 0; k < DEMO_V; k++) {
+            if (demo.amp[k] < 1e-4f)
+                continue;
+            x += demo.amp[k] * (fm_sinf(demo.ph[k]) + 0.35f * fm_sinf(2.0f * demo.ph[k]));
+            demo.ph[k] += tau * demo.hz[k] * sr;
+            if (demo.ph[k] > tau)
+                demo.ph[k] -= tau;
+            demo.amp[k] *= decay;
+        }
+        x += 0.05f * (fm_sinf(demo.dph[0]) + fm_sinf(demo.dph[1]));   /* the drone: A2 and E3 */
+        demo.dph[0] += tau * 110.0f * sr;
+        demo.dph[1] += tau * 164.81f * sr;
+        if (demo.dph[0] > tau)
+            demo.dph[0] -= tau;
+        if (demo.dph[1] > tau)
+            demo.dph[1] -= tau;
+        buf[2u * i] = buf[2u * i + 1u] = (int32_t)(x * 8388607.0f * 0.8f);
+    }
+    return buf;
+}
+#endif
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     gr_params_t p = live;
@@ -661,7 +713,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     p.trigger = t != trig_done;
     trig_done = t;
+#ifdef PLAT_WEB
+    gr_process(&p, plat_usb_audio_in() ? plat_usb_audio_in() : demo_in(n), lr, n);
+#else
     gr_process(&p, plat_usb_audio_in(), lr, n);
+#endif
     {                                        /* MASTER, in float: no 64-bit multiply here (felucca-bsp docs/CPU.md) */
         const float g = (float)master_q12 * (1.0f / 4096.0f);
         for (i = 0; i < 2u * n; i++)

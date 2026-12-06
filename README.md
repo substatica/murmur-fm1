@@ -13,16 +13,16 @@ stereo field, follow the flock. The screen shows the buffer with the flock flyin
 *The engine's flock, traced by `tests/render` (SWIRL 0.6, WIDTH 0.3): x is where in the buffer a grain reads, y is
 its stereo position, amber birds are sounding a grain.*
 
-**Status:** pre-alpha. The engine is tested on a PC. The firmware is written but has **not yet been built or run
-on an FM-1**. See [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** pre-release. It runs on the FM-1; the engine is also tested on a PC. The user's manual is
+[app/docs/MANUAL.md](app/docs/MANUAL.md); the design is [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Hardware you need
 
 - An M-VAVE FM-1.
 - For live input on its own: a class-compliant USB audio interface (USB Audio Class 1.0, 16-bit, 44.1 or 48 kHz,
   1 or 2 inputs), with its own power or behind a powered USB hub. **The FM-1 does not power its USB port.**
-- Or a computer: in normal (device) mode the FM-1 appears as a USB sound card, and what the computer plays into it
-  is murmur's input.
+- Or a computer: in normal (device) mode the FM-1 appears as a USB sound card called "murmur": play into
+  "murmur In" and record "murmur Out".
 
 ## Playing it
 
@@ -43,12 +43,30 @@ themselves. REC freezes the buffer, PLAY fires a grain, ARP arpeggiates the grai
 
 ```sh
 sh tests/run_tests.sh        # engine tests (any Linux/WSL with a C compiler)
-sh tools/build.sh            # firmware: app/build/MURMUR.fwsc (Linux x86-64 / WSL; see the script for the toolchain)
+sh tools/build.sh            # firmware: app/build/murmur.fwsc (Linux x86-64 / WSL; see the script for the toolchain)
 ```
 
 `tools/fetch_platform.sh` downloads fm1-base and felucca-bsp at pinned commits into `platform/` and applies
 `patches/`. GitHub Actions runs the tests on every push; run the **build** workflow by hand to build the firmware.
-Install a `.fwsc` with fm1-base's installer (`python3 platform/fm1-base/tools/fm1_install.py app/build/MURMUR.fwsc`).
+Install a `.fwsc` with fm1-base's installer (`python3 platform/fm1-base/tools/fm1_install.py app/build/murmur.fwsc`).
+
+### The site
+
+The site has a landing page, the web installer, the manual and the emulator. Its sources are
+[app/site/landing.md](app/site/landing.md) and [app/docs/MANUAL.md](app/docs/MANUAL.md), with their images. In
+the browser emulator there is no USB audio, so murmur granulates a demo sound of its own (`demo_in` in `app.c`,
+`PLAT_WEB` only). To build the site, use WSL with Emscripten 6.0.10 (`source ~/emsdk/emsdk_env.sh`):
+
+```sh
+sh tools/build.sh --release 0.1                                   # app/build/murmur-0.1.fwsc, identity FM-1_68000100
+python3 platform/fm1-base/tools/build.py app --web --release 0.1  # the emulator: app/build/emu
+python3 platform/fm1-base/tools/make_site.py app app/build/murmur-0.1.fwsc 0.1 app/build/site
+```
+
+To check it locally, run `python3 -m http.server -d app/build/site`. Then
+`sh platform/fm1-base/tools/publish_site.sh app 0.1` pushes it to the `gh-pages` branch. GitHub Pages needs the
+repository to be public (or a paid plan). `fm1.toml`'s `install` and `site` already point at
+`substatica.github.io/murmur-fm1`.
 
 ## Credits
 
