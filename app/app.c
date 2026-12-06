@@ -2119,7 +2119,6 @@ static void draw_options(void)
 static void draw_save(void)
 {
     uint32_t i;
-    int32_t x;
     char t[24], nm[NAME_LEN + 1];
     if (sv.naming) {
         cv_begin(240, 80, C_BLACK);
@@ -2146,12 +2145,14 @@ static void draw_save(void)
         }
         cv_blit(0, VIEW_Y);
         cv_begin(240, 80, C_BLACK);
-        x = help_item(4, 4, "KEYS", "TYPE A-Z");
-        help_item(x, 4, "K1", "PICK CHARACTER");
-        x = help_item(4, 24, "K2", "MOVE CURSOR");
-        help_item(x, 24, "OCT+", "ERASE");
-        x = help_item(4, 50, "SAVE", "SAVE");
-        help_item(x, 50, "HOME", "CANCEL");
+        {
+            static const char *const L1[4] = {"KEYS", "TYPE A-Z", "K1", "PICK CHARACTER"};
+            static const char *const L2[4] = {"K2", "MOVE CURSOR", "OCT+", "ERASE"};
+            static const char *const L3[4] = {"SAVE", "SAVE", "HOME", "CANCEL"};
+            help_row(4, L1, 2, 238);         /* (each line spread to both edges) */
+            help_row(24, L2, 2, 238);
+            help_row(50, L3, 2, 238);
+        }
         cv_blit(0, 120u);
         return;
     }
