@@ -5,7 +5,7 @@
   "author": "substatica",
   "license": "GPL-3.0-only",
   "tagline": "live granular murmurations for the FM-1",
-  "description": "A live granular processor. Plug a class-compliant USB audio interface into the FM-1 (or play audio into it from a computer) and a flock of grains wheels through the last few seconds of sound like a murmuration of starlings: where each grain reads and where it sits in stereo follow the flock.",
+  "description": "A live granular effect: it makes no sound of its own and needs an audio input. Plug a class-compliant USB audio interface into the FM-1 (or play audio into it from a computer) and a flock of grains wheels through the last few seconds of sound like a murmuration of starlings: where each grain reads and where it sits in stereo follow the flock.",
   "tags": ["sampler", "ambient", "experimental"],
   "install": "https://substatica.github.io/murmur-fm1/install/",
   "site": "https://substatica.github.io/murmur-fm1/",

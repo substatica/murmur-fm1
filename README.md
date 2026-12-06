@@ -2,6 +2,9 @@
 
 Live granular firmware for the M-VAVE FM-1.
 
+**murmur makes no sound of its own: it is an effect, and it needs an audio input.** Feed it over USB from a
+computer, or from a USB audio interface plugged into the FM-1. With no input, it is silent.
+
 Sound comes into the FM-1 over USB, either from a class-compliant USB audio interface plugged into it (USB host
 mode) or from a computer playing into it. murmur records the last few seconds into a buffer, and a flock of grains
 wheels through a window of it like a murmuration of starlings. Where each grain reads, and where it sits in the

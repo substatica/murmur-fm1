@@ -840,7 +840,7 @@ static int sp_target(uint32_t i, float *tx, float *ty)
 #define ST_RMAX 1.6f
 #define ST_RH 0.03f                              /* the hard core (a wingspan) */
 #ifndef ST_RSEP
-#define ST_RSEP 0.4f                             /* separation's reach */
+#define ST_RSEP 0.55f                            /* separation's reach (with ST_WS: the birds' spacing) */
 #endif
 #ifndef ST_ROOST
 #define ST_ROOST 0.25f                           /* the roost round the attractor */
@@ -849,7 +849,7 @@ static int sp_target(uint32_t i, float *tx, float *ty)
 #define ST_TURN_R 0.25f                          /* the tightest turn, at cruise speed and full bank */
 #endif
 #ifndef ST_WS
-#define ST_WS 0.8f                               /* the weights: separation, alignment, cohesion, random */
+#define ST_WS 1.2f                               /* the weights: separation, alignment, cohesion, random */
 #endif
 #ifndef ST_WA
 #define ST_WA 5.0f

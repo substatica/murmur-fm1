@@ -4,6 +4,9 @@ murmur is live granular firmware for the M-VAVE FM-1. Play sound into it, from a
 and a flock of grains wheels through the last few seconds like a murmuration of starlings. Where each grain reads,
 and where it sits in the stereo field, follow the flock.
 
+**murmur makes no sound of its own.** It is an effect, not a synth: it needs audio coming in, from a computer or
+from a USB audio interface. Without an input it is silent.
+
 ![The boot screen: a murmuration streaming round the word MURMUR](img/intro.png "murmur starting")
 
 ![The flock over the recording: oldest sound left, now right; lit birds are sounding a grain](img/murmuration.gif "The flock at work")

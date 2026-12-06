@@ -5,6 +5,10 @@ interface plugged into the FM-1. murmur keeps the last few seconds of it, and a 
 recording like a murmuration of starlings. Where each grain reads and where it sits in the stereo field follow the
 flock, and the screen shows the recording with the flock flying over it.
 
+> **murmur makes no sound of its own.** It is an effect, not a synth: it needs audio coming in over USB, from a
+> computer or from a USB audio interface plugged into the FM-1. With nothing coming in, the keys, PLAY and ARP
+> are silent. See Getting sound in.
+
 ![The GRAIN page: the recording as a waveform, the window shaded on it, the flock as dots in the window, then POS, SIZE, DENS and PITCH](img/screen-grain.png "murmur's GRAIN page")
 
 ---
@@ -39,7 +43,9 @@ To go back to the stock firmware, use the installer's last section, which writes
 
 ## 2. Getting sound in
 
-murmur only processes what comes in. It has no sound of its own.
+**murmur only processes what comes in. It has no sound of its own**: no oscillators, no samples. Without an input
+the keys, PLAY and ARP make no sound, because they play grains of the recording, and the recording is empty. Use
+one of these two:
 
 **From a computer.** Connect the FM-1 to the computer by USB. It shows up as a sound card called "MURMUR FM-1". Play
 audio to the output named "murmur In" (on Windows, "Speakers (murmur In)"), and murmur granulates it. The computer
@@ -248,8 +254,8 @@ MIDI comes in over USB. Notes play like the keys, snapped to KEY SCALE. CC 20 to
 
 ## 9. Troubleshooting
 
-If you hear nothing, check that sound is coming in: the IN meter in the footer moves with the input. Check that DENS
-isn't at noon (no grains), and that MIX isn't all the way dry.
+If you hear nothing, check that sound is coming in: murmur has no sound of its own, and the IN meter in the footer
+moves with the input. Check that DENS isn't at noon (no grains), and that MIX isn't all the way dry.
 
 If an audio interface isn't found, give it power (the FM-1 doesn't power its USB port), and set INPUT to INTERFACE
 again. It must be USB Audio Class 1.0, 16-bit, at 44.1 or 48 kHz.
