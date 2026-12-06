@@ -2050,6 +2050,28 @@ static void draw_params(void)
     cv_blit(0, 120);
 }
 
+/* a help item: the button (or control) in brackets, highlighted, then what it does; the x after it */
+static int32_t help_item(int32_t x, int32_t y, const char *btn, const char *what)
+{
+    x = cv_text(x, y, &FONT_XS, "[", C_HI);
+    x = cv_text(x, y, &FONT_XS, btn, C_HI);
+    x = cv_text(x, y, &FONT_XS, "]", C_HI);
+    return cv_text(x + 4, y, &FONT_XS, what, C_WHITE) + 12;
+}
+
+/* a row of help items (button, what, ..: n pairs) across the screen, from the left edge to `right`, evenly spaced */
+static void help_row(int32_t y, const char *const *it, uint32_t n, int32_t right)
+{
+    int32_t w = 0, gap, x = 2;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        w += text_w(&FONT_XS, "[]") + text_w(&FONT_XS, it[2u * i]) + 4 + text_w(&FONT_XS, it[2u * i + 1u]);
+    gap = n > 1u ? (right - 2 - w) / (int32_t)(n - 1u) : 0;
+    gap = gap < 2 ? 2 : gap;
+    for (i = 0; i < n; i++)
+        x = help_item(x, y, it[2u * i], it[2u * i + 1u]) - 12 + gap;
+}
+
 /* the options, over the view and the parameters: six rows at a time (scrolled to the one chosen), a row lit */
 static void draw_options(void)
 {
@@ -2071,7 +2093,8 @@ static void draw_options(void)
                 for (r = 0; r < 4u; r++)
                     cv_rect(231 - (int32_t)r, 2 + (int32_t)r, 1 + 2 * (int32_t)r, 1, C_GRAY);
         } else {
-            cv_text(4, 66, &FONT_XS, "SELECT ROW  KNOB VALUE  HOME BACK", C_DIM);
+            static const char *const HELP[6] = {"SELECT", "ROW", "KNOB", "VALUE", "HOME", "BACK"};
+            help_row(64, HELP, 3, 224);      /* (short of the arrow) */
             if (top + 6u < NOPT)             /* (more below: down) */
                 for (r = 0; r < 4u; r++)
                     cv_rect(231 - (int32_t)r, 75 - (int32_t)r, 1 + 2 * (int32_t)r, 1, C_GRAY);
@@ -2089,28 +2112,6 @@ static void draw_options(void)
         }
         cv_blit(0, band == 0u ? VIEW_Y : 120u);
     }
-}
-
-/* a help item: the button (or control) in brackets, highlighted, then what it does; the x after it */
-static int32_t help_item(int32_t x, int32_t y, const char *btn, const char *what)
-{
-    x = cv_text(x, y, &FONT_XS, "[", C_HI);
-    x = cv_text(x, y, &FONT_XS, btn, C_HI);
-    x = cv_text(x, y, &FONT_XS, "]", C_HI);
-    return cv_text(x + 4, y, &FONT_XS, what, C_WHITE) + 12;
-}
-
-/* a row of help items (button, what, ..: n pairs) across the screen, edge to edge, evenly spaced */
-static void help_row(int32_t y, const char *const *it, uint32_t n)
-{
-    int32_t w = 0, gap, x = 2;
-    uint32_t i;
-    for (i = 0; i < n; i++)
-        w += text_w(&FONT_XS, "[]") + text_w(&FONT_XS, it[2u * i]) + 4 + text_w(&FONT_XS, it[2u * i + 1u]);
-    gap = n > 1u ? (236 - w) / (int32_t)(n - 1u) : 0;
-    gap = gap < 2 ? 2 : gap;
-    for (i = 0; i < n; i++)
-        x = help_item(x, y, it[2u * i], it[2u * i + 1u]) - 12 + gap;
 }
 
 /* SAVE: the user slots (five, round the one chosen) and the buttons' help; naming: the name (a cell a letter, the
@@ -2187,10 +2188,10 @@ static void draw_save(void)
                 if (sv.del_ask) {
                     static const char *const DEL[4] = {"OCT-", "DELETE", "ANY OTHER", "KEEP"};
                     cv_text(4, 46, &FONT_XS, "DELETE THIS PRESET?", C_WHITE);
-                    help_row(62, DEL, 2);
+                    help_row(62, DEL, 2, 238);
                 } else {
                     static const char *const IT[6] = {"SAVE", "SAVE", "PLAY", "LOAD", "OCT-", "DELETE"};
-                    help_row(56, IT, 3);
+                    help_row(56, IT, 3, 238);
                 }
             }
             cv_blit(0, i == 0u ? VIEW_Y : 120u);
