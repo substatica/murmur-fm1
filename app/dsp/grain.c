@@ -22,6 +22,20 @@ static __attribute__((noinline)) uint64_t mul64u(uint64_t a, uint64_t b) { retur
 #define CL_MULS(a, b) mul64s((int64_t)(a), (int64_t)(b))
 #define CL_MULU(a, b) mul64u((uint64_t)(a), (uint64_t)(b))
 
+/* GR_FAR(fn): a call from the engine's RAM code (on the FM-1: tools/ram_engine.py) to code left in the flash, through
+ * a pointer, as a direct call does not reach (fm1-base plat.h PLAT_FAR); elsewhere a plain call */
+#ifndef GR_FAR
+#ifdef GR_RAM_ENGINE
+static inline __attribute__((always_inline)) void *gr_far_ptr(void *fn)
+{
+    void *volatile held = fn;           /* read back from memory: the compiler no longer knows the target */
+    return held;
+}
+#define GR_FAR(fn) ((__typeof__(&(fn)))gr_far_ptr((void *)&(fn)))
+#else
+#define GR_FAR(fn) fn
+#endif
+#endif
 #include "flock.c"
 #define CL_NG GR_MAX_GRAINS
 #define CL_CAP_MIN 1u                   /* turns on cloud_dsp.c's grain cap: cl_cap, from gr_params.grains */
@@ -554,6 +568,7 @@ static void chunk(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_
     G.out_peak = peak_out;
 }
 
+_Static_assert(sizeof(gr_params_t) % 4u == 0u, "gr_process copies its params word by word");
 void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t n)
 {
     uint32_t q = p->quality < GR_QUALITIES ? p->quality : GR_QUALITIES - 1u;
@@ -571,7 +586,15 @@ void gr_process(const gr_params_t *p, const int32_t *in, int32_t *out, uint32_t 
         n -= k;
         if (p->trigger) {                         /* one grain per call, in its first chunk */
             static gr_params_t once;
-            once = *p;
+            {                                     /* (a copy word by word: a struct copy is a call to memcpy, in the
+                                                   * flash, which the engine's RAM code may not make) */
+                const uint32_t *s = (const uint32_t *)(const void *)p;
+                uint32_t *d = (uint32_t *)(void *)&once, j;
+                for (j = 0; j < sizeof once / 4u; j++) {
+                    d[j] = s[j];
+                    __asm__ volatile("" ::: "memory");   /* (not made back into memcpy) */
+                }
+            }
             once.trigger = 0;
             p = &once;
         }

@@ -40,6 +40,19 @@
  * Part of the unity build (device/unity.c), after the platform: gfx.c and announce.c are in scope. */
 #include "fastmath.h"
 #include "dsp/grain.h"
+/* the engine runs from RAM on the FM-1 (fm1.toml ir_pass, tools/ram_engine.py): out of the flash cache's way, which
+ * the USB host's code took in bursts (the render several blocks long: dropouts). A direct call from here does not
+ * reach it: through a pointer (plat.h PLAT_FAR; the simulator, plain calls) */
+#define gr_init(...) PLAT_FAR(gr_init)(__VA_ARGS__)
+#define gr_fx_init(...) PLAT_FAR(gr_fx_init)(__VA_ARGS__)
+#define gr_process(...) PLAT_FAR(gr_process)(__VA_ARGS__)
+#define gr_stats(...) PLAT_FAR(gr_stats)(__VA_ARGS__)
+#define gr_grain_ages(...) PLAT_FAR(gr_grain_ages)(__VA_ARGS__)
+#define gr_flock(...) PLAT_FAR(gr_flock)(__VA_ARGS__)
+#define gr_form(...) PLAT_FAR(gr_form)(__VA_ARGS__)
+#define gr_playhead(...) PLAT_FAR(gr_playhead)(__VA_ARGS__)
+#define gr_span(...) PLAT_FAR(gr_span)(__VA_ARGS__)
+#define gr_defaults(...) PLAT_FAR(gr_defaults)(__VA_ARGS__)
 
 #define RING_LOG2 17u                        /* 131072 samples, 256 KiB: 2.97 s at 44.1 kHz */
 static int16_t grain_ring[1u << RING_LOG2] PLAT_POOL;

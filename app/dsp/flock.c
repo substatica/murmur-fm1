@@ -100,8 +100,9 @@ static inline float fl_rand(void)                 /* -0.5 .. 0.5 */
     return (float)(int32_t)(F.rng >> 8) * (1.0f / 16777216.0f) - 0.5f;
 }
 
-/* sin on [-pi, pi], parabolic with a correction: error < 0.001 */
-static float fl_sin(float x)
+/* sin on [-pi, pi], parabolic with a correction: error < 0.001. (fl_sin, fl_cos and fl_sqrt always inlined: on the FM-1
+ * fl_shape, left in the flash, calls them too, and a direct call from there does not reach the engine's RAM code) */
+static inline __attribute__((always_inline)) float fl_sin(float x)
 {
     float y;
     while (x > 3.14159265f)
@@ -112,7 +113,7 @@ static float fl_sin(float x)
     return 0.225f * (y * (y < 0.0f ? -y : y) - y) + y;
 }
 
-static float fl_sqrt(float v)                     /* Newton from a bit-level guess; v >= 0 */
+static inline __attribute__((always_inline)) float fl_sqrt(float v)   /* Newton from a bit-level guess; v >= 0 */
 {
     union { float f; uint32_t u; } c = {v};
     float r;
@@ -196,7 +197,7 @@ static void flock_init(uint32_t seed)
 }
 
 /* ------------------------------------------------------------- FORM --- */
-static inline float fl_cos(float x) { return fl_sin(x + 1.5707963f); }
+static inline __attribute__((always_inline)) float fl_cos(float x) { return fl_sin(x + 1.5707963f); }
 
 /* the cube's 24 points: its 8 corners, its 12 edges' middles, 4 of its faces' middles */
 static const int8_t FL_CUBE[24][3] = {
@@ -433,9 +434,9 @@ static void fl_formation(float morph, float *strength, uint32_t *s0, uint32_t *s
 static void fl_point(uint32_t s0, uint32_t s1, float m, float fi, const float *rot, float *t)
 {
     float p[3], q[3], x, y, z, d;
-    fl_shape(s0, fi, F.flow, p);
+    GR_FAR(fl_shape)(s0, fi, F.flow, p);
     if (m > 0.0f && s1 != s0) {
-        fl_shape(s1, fi, F.flow, q);
+        GR_FAR(fl_shape)(s1, fi, F.flow, q);
         p[0] += (q[0] - p[0]) * m;
         p[1] += (q[1] - p[1]) * m;
         p[2] += (q[2] - p[2]) * m;

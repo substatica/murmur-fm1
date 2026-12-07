@@ -7,7 +7,8 @@ Design: docs/DESIGN.md. Sources and licences: docs/SOURCES.md.
 ## Layout
 
 - `app/`: the fm1-base app (`fm1.toml`, `app.h`, `app.c`). `app/dsp/`: the engine (portable C, no hardware): `grain.c`
-  (includes `flock.c` and `cloud_dsp.c`), shared with the PC tests.
+  (includes `flock.c` and `cloud_dsp.c`), shared with the PC tests. On the FM-1 it runs from RAM
+  (`app/tools/ram_engine.py`, DESIGN §3): RAM code may call nothing in the flash.
 - `platform/` (git-ignored): fm1-base and felucca-bsp at pinned commits, made by `tools/fetch_platform.sh`, which also
   applies `patches/`. Never edit `platform/` without regenerating the patch from it.
 - `tests/`: engine tests (`run_tests.sh`) and `render` (WAV in → WAV out, `flock=trace.csv`).

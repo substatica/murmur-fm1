@@ -67,9 +67,22 @@ Behaviour kept from upstream:
 | User presets as shown: 16 names and which slots are used (the values stay in flash; a load or save reads the 868-byte bank onto the stack) | 162 B | pool |
 | A preset's glide (from, to, timing) | ~220 B | RAM |
 | The LFO, DRIVE and CHORUS state | ~60 B | RAM |
+| The engine's code (all of `grain.c`'s unit but `fl_shape`) | 26 KiB | RAM code (.app_ram) |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,880 of 98,304. Memory is now nearly full. A new large buffer needs
-something given back (the delay line could halve to 0.37 s, or the canvas shrink).
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,880 of 98,304, RAM code 31,388 of 32,768 (fm1-base's own 4.9 KiB, the engine's 26 KiB). Memory is now nearly full. A new large buffer needs
+something given back (the delay line could halve to 0.37 s, or the canvas shrink); more engine code than ~1.3 KiB
+needs some of it left in the flash (as `fl_shape`).
+
+**The engine runs from RAM.** Run from the flash (XIP, through its cache), the render slowed in bursts to two or
+three blocks' time with an audio interface in host mode (DEEP, VAST, SWARM: dropouts every ~10 s, XR climbing; the
+engine's usual ~35–50% then 100–290%): the USB host's code, run 10,000 times a second in TIMER5, took the cache's
+lines and the engine waited on the flash. The PC, and the FM-1 with the same audio from a computer, never showed it.
+In RAM the slowest block stays under ~80% with the interface. fm1.toml's `ir_pass` (`app/tools/ram_engine.py`)
+puts each function of `dsp/grain.c`'s unit in fm1-base's `.app_ram` section (plat.h `PLAT_RAM_CODE`) but `fl_shape`
+(6 KiB, past the room; FORM's shapes), which `fl_point` calls through a pointer (`GR_FAR`, allowed in fm1.toml's
+`ram_code_allow`); `fl_sin`, `fl_cos` and `fl_sqrt`, which it calls back, are always inlined. RAM code calls nothing
+in the flash (fm1-base checks the disassembly), so `gr_process` copies a trigger's parameters word by word, not by
+memcpy, and app.c calls the engine through pointers (`PLAT_FAR`: a direct call from the flash does not reach).
 
 The buffer's **quality** setting trades bandwidth for length: FULL 2.97 s, HALF 5.94 s (samples averaged in pairs),
 LOFI 11.9 s (fours). Changing quality clears the buffer. Until the buffer is full (after power-on or a quality
