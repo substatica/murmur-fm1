@@ -69,7 +69,7 @@ Behaviour kept from upstream:
 | The LFO, DRIVE and CHORUS state | ~60 B | RAM |
 | The engine's code (all of `grain.c`'s unit but `fl_shape`) | 26 KiB | RAM code (.app_ram) |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,880 of 98,304, RAM code 31,388 of 32,768 (fm1-base's own 4.9 KiB, the engine's 26 KiB). Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,880 of 98,304, RAM code 31,484 of 32,768 (fm1-base's own 4.9 KiB, the engine's 26 KiB). Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink); more engine code than ~1.3 KiB
 needs some of it left in the flash (as `fl_shape`).
 
@@ -229,6 +229,9 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
    depth).
 4. `CL_MULS` / `CL_MULU`: every 64-bit multiply through `noinline` helpers, and the levelling in float, for the
    FM-1's CPU fault (felucca-bsp docs/CPU.md).
+5. A fix to the steady rate: its count of samples since the last grain (`phasor`) ran on while no grain was wanted
+   (DENS just left of noon), overflowed after ~13.5 hours and wrapped negative. No steady grain then started for as
+   long again. It is now held under the overflow. Found in review; `tests/grain_test.c` checks it under the sanitizer.
 
 ## 5. Controls and screen
 

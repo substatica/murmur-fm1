@@ -287,6 +287,40 @@ static void test_no_grains_at_noon(void)
     CHECK(rms == 0.0, "density at noon: %f RMS of grains", rms);
 }
 
+/* cloud_dsp.c alone (as Clouds' player, without murmur's options): the steady rate with no grain wanted (overlap 0:
+ * DENS just left of noon) counts the samples since the last grain on and on. It wrapped negative after ~13.5 h (an
+ * overflow, which the sanitizer stops at), and no steady grain started for as long again: now it is held under it, and
+ * a grain starts as soon as one is wanted */
+#include "cloud_dsp.c"
+static void test_steady_count(void)
+{
+    static cl_t c;
+    static int16_t rg[8192];
+    cl_par_t par;
+    int32_t l[32], r[32];
+    uint32_t i, on = 0;
+    memset(&par, 0, sizeof par);
+    cl_init(&c, 1);
+    par.size = 256;
+    par.ratio = 65536u;
+    par.window = 32768;
+    par.steady = 1;                           /* overlap 0: none wanted */
+    c.phasor = 0x7FFFFF00 - 16;               /* (as after ~13.5 h of that) */
+    for (i = 0; i < 16u; i++) {               /* (512 samples: past where it wrapped) */
+        memset(l, 0, sizeof l);
+        memset(r, 0, sizeof r);
+        cl_play(&c, &par, rg, 8191u, 0u, l, r, 32u);
+    }
+    CHECK(c.phasor >= 0x7FFFFF00 - 16 && c.phasor <= 0x7FFFFF20, "steady, none wanted: count %d", (int)c.phasor);
+    par.overlap = 65536;                      /* wanted again */
+    memset(l, 0, sizeof l);
+    memset(r, 0, sizeof r);
+    cl_play(&c, &par, rg, 8191u, 0u, l, r, 32u);
+    for (i = 0; i < CL_NG; i++)
+        on += c.g[i].on;
+    CHECK(on > 0u && c.phasor < 32, "steady, wanted again: %u grains, count %d", on, (int)c.phasor);
+}
+
 static void test_deterministic(void)
 {
     gr_params_t p;
@@ -1012,6 +1046,7 @@ int main(void)
     test_arp();
     test_wet_and_freeze();
     test_no_grains_at_noon();
+    test_steady_count();
     test_deterministic();
     test_flock();
     test_species();

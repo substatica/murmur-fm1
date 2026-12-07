@@ -776,7 +776,7 @@ static void int_text(int32_t v, char *b, int plus)
 {
     char t[12];
     int n = 0;
-    uint32_t u = (uint32_t)(v < 0 ? -v : v);
+    uint32_t u = v < 0 ? 0u - (uint32_t)v : (uint32_t)v;   /* (so: INT32_MIN too, whose -v overflows) */
     do
         t[n++] = (char)('0' + u % 10u);
     while ((u /= 10u) && n < 11);
@@ -1327,6 +1327,8 @@ static struct {
     uint8_t on, row;
 } opt;
 
+#define OPT_TEXT 64u                         /* opt_text's buffer: its longest, STATUS, four counts of up to 11
+                                              * characters each and their labels, is 58 with its terminator */
 static void opt_text(uint32_t o, char *b)
 {
     b[0] = 0;
@@ -1380,7 +1382,7 @@ static void opt_open(int on)
 
 static void opt_step(int32_t e)              /* a knob on the options: the row's value */
 {
-    char t[32];
+    char t[OPT_TEXT];
     switch (opt.row) {
     case OPT_STATUS: return;                 /* (read only) */
     case OPT_INPUT:
@@ -1458,7 +1460,7 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
 static void opt_row(int32_t e)               /* SELECT on the options: the row, not round */
 {
     int32_t r = clamp((int32_t)opt.row + (e > 0 ? 1 : -1), 0, NOPT - 1);
-    char t[32];
+    char t[OPT_TEXT];
     if (r == opt.row)
         return;
     opt.row = (uint8_t)r;
@@ -2115,7 +2117,7 @@ static void draw_options(void)
     static const int32_t Y[6] = {16, 38, 60, 82, 104, 126};
     static uint8_t top;
     uint32_t band, r;
-    char t[32];
+    char t[OPT_TEXT];
     if (opt.row < top)
         top = opt.row;
     if (opt.row > top + 5u)

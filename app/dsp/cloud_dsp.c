@@ -46,6 +46,9 @@
  * And every 64-bit multiply goes through CL_MULS / CL_MULU (signed / unsigned), which the includer may point at
  * noinline helpers: on the FM-1 a 64-bit multiply inlined among 16-bit loads can leave a register a bit off
  * (felucca-bsp docs/CPU.md); the grains' levelling multiplies in single-precision float instead.
+ * And the steady rate's count of samples since the last grain (phasor) is held under its overflow: with no grain
+ * wanted (overlap 0) it counted on, wrapped negative after ~13.5 hours at 44.1 kHz, and no steady grain then started
+ * for as long again.
  * Taken from KARMA (github.com/eatyourgreensstudio-dotcom/karma-fm1, de402c4, firmware/src/cloud_dsp.c). */
 #ifndef CL_MULS
 #define CL_MULS(a, b) ((int64_t)(a) * (int64_t)(b))
@@ -168,6 +171,10 @@ static void cl_play(cl_t *C, const cl_par_t *P, const CL_RING_T *ring, uint32_t 
         n = 32u;
     if (P->steady) {
         thr = 0;
+        if (C->phasor > 0x7FFFFF00)                   /* (murmur) held under its overflow (n <= 32 more a call): with no
+                                                       * grain wanted it counts on, and after ~13.5 h it wrapped negative,
+                                                       * no steady grain then starting for as long again */
+            C->phasor = 0x7FFFFF00;
     } else {                                          /* a grain with this chance a sample: target / size */
         uint64_t p = (target28 << 20) / (uint32_t)(C->hint > 65536 ? C->hint : 65536);
         thr = p > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)p;
