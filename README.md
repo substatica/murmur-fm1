@@ -10,7 +10,7 @@ mode) or from a computer playing into it. murmur records the last few seconds in
 wheels through a window of it like a murmuration of starlings. Where each grain reads, and where it sits in the
 stereo field, follow the flock. The screen shows the buffer with the flock flying over it.
 
-![The boot screen: a murmuration streaming clockwise round the word MURMUR](docs/img/intro.png)
+![The boot screen: a murmuration streaming clockwise round the word "murmur"](docs/img/intro.png)
 ![The flock over the buffer: oldest sound left, now right; amber birds are sounding a grain](docs/img/murmuration.gif)
 
 *The engine's flock, traced by `tests/render` (SWIRL 0.6, WIDTH 0.3): x is where in the buffer a grain reads, y is
