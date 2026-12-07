@@ -2268,7 +2268,7 @@ static void draw_footer(void)
 
 /* ----------------------------------------------------------------- intro --- */
 /* The boot screen and the intro: a murmuration, drawn as the view draws its birds, streaming in from the bottom right,
- * once clockwise round the word "murmur" (INTRO_WORD) and back out the bottom right. Scripted, the same at every boot (a fixed seed,
+ * once clockwise round the word MURMUR and back out the bottom right. Scripted, the same at every boot (a fixed seed,
  * stepped at a fixed 1/120 s however fast the screen draws). Each bird follows a lead's path a little behind it (its
  * own lag, up to IN_LAG), so the flock draws out into a flowing ribbon along the path rather than a ball, with its own
  * slowly turning offset across it (the ribbon thickens and thins), separation from its neighbours and a little
@@ -2276,7 +2276,6 @@ static void draw_footer(void)
  * view's singing birds do). app_splash draws its first frame while the FM-1 boots; app_frame plays it for INTRO_MS
  * (any key or button skips). */
 #define INTRO_MS 4600u
-#define INTRO_WORD "murmur"                  /* (lower case: fm1.toml font_full) */
 #define IN_N 64
 #define IN_DT (1.0f / 120.0f)
 #define IN_CX 120.0f                         /* the word's centre */
@@ -2386,7 +2385,7 @@ static void intro_step(void)
 static void intro_draw(void)
 {
     gr_bird_t b[IN_N];
-    int32_t bx[IN_N], by[IN_N], wd = text_w(&FONT_L, INTRO_WORD);
+    int32_t bx[IN_N], by[IN_N], wd = text_w(&FONT_L, APP_NAME);
     uint32_t band, i;
     for (i = 0; i < IN_N; i++) {
         /* depth: slow waves rolling through the flock; light: a ripple running round the word, each bird lit as it
@@ -2404,7 +2403,7 @@ static void intro_draw(void)
         int32_t y0 = (int32_t)band * 80;
         cv_begin(240, 80, C_BLACK);
         if (band == 1u)
-            cv_text((240 - wd) / 2, 120 - y0 - 16, &FONT_L, INTRO_WORD, APP_SPLASH_RGB);
+            cv_text((240 - wd) / 2, 120 - y0 - 16, &FONT_L, APP_NAME, APP_SPLASH_RGB);
         for (i = 0; i < IN_N; i++) {
             bx[i] = (int32_t)intro.x[i];
             by[i] = (int32_t)intro.y[i] - y0;
