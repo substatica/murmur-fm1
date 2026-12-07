@@ -2505,7 +2505,8 @@ void app_frame(void)
         ui.pk_last = s.out_packets;
         ui.drop_last = drops;
         ui.rate_t = now;
-        ui.peak = rend_pk * 100u / (APP_BLOCK * 24000000u / 44100u);   /* (% of a block's time) */
+        ui.peak = rend_pk * 100u / (APP_BLOCK * 24000u / 44u);   /* (% of a block's 24 MHz ticks: 24000 / 44, 0.2 %
+                                              * over 24e6 / 44100, whose product with APP_BLOCK passes 32 bits) */
         rend_pk = 0;
     }
     if (ui.redraw || frame - last_msg >= 30u) {   /* the header: on a change, and twice a second (the host's state) */

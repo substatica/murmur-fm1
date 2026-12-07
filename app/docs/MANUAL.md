@@ -225,7 +225,7 @@ Hold HOME. Turn SELECT to pick a row and any knob to change it. HOME goes back.
 | GLIDE | How long a preset takes to glide in: OFF to 10 s. |
 | RESTORE | ON: power-on as you left it. OFF: power-on as MURMUR. |
 | MIDI CH | ALL or 1 to 16. |
-| STATUS | Read only, as `17% PK 60% XR 0 H 0`: the CPU load; PK, the slowest block of sound in the last second as a share of the time it has (near 100%, sound is about to drop out); XR, audio dropouts; H, saves that interrupted the sound. |
+| STATUS | Read only, as `17% PK 25% XR 0 H 0`: the CPU load; PK, the slowest block of sound in the last second as a share of the time it has (near 100%, sound is about to drop out); XR, audio dropouts; H, saves that interrupted the sound. |
 
 ![The FULL screen saver: the whole recording, the window and the flock across the whole screen](img/screen-saver.png "SAVER FULL")
 
