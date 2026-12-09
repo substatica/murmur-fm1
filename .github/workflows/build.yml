@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install Pillow==11.1.0
-      - name: Platform (fm1-base, felucca-bsp: pinned, patched)
+      - name: "Platform (fm1-base, felucca-bsp: pinned, patched)"
         run: sh tools/fetch_platform.sh
       - name: JieLi toolchain and the AC79 SDK's three files
         run: |
