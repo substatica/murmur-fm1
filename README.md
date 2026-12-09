@@ -2,8 +2,29 @@
 
 Live granular firmware for the M-VAVE FM-1.
 
-**murmur makes no sound of its own: it is an effect, and it needs an audio input.** Feed it over USB from a
-computer, or from a USB audio interface plugged into the FM-1. With no input, it is silent.
+**[Install it with the web installer](https://substatica.github.io/murmur-fm1/install/)** from Chrome or Edge, with
+the FM-1 connected by USB. The current version is **0.1.1-beta**. [The site](https://substatica.github.io/murmur-fm1/)
+also has the manual and an emulator that runs in the browser.
+
+## Hardware required for audio input
+
+**murmur makes no sound of its own: it is an effect, and it needs an audio input.** With no input, it is silent.
+
+From a computer, a USB cable is all you need. The FM-1 appears as a USB sound card called "MURMUR FM-1": play into
+"murmur In" and record "murmur Out". Without a computer, you need two things:
+
+- **USB sound card:** [Amazon](https://referrals.substatica.com/?sku=usb-sound-card),
+  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-sound-card). Any class-compliant USB audio
+  interface works (USB Audio Class 1.0, 16-bit, 44.1 or 48 kHz, 1 or 2 inputs).
+- **USB charge splitter cable:** [Amazon](https://referrals.substatica.com/?sku=usb-charge-splitter),
+  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter). **The FM-1 does not power
+  its USB port**, so the sound card needs power: this USB-C OTG Y cable has a charging input. A powered USB hub
+  works too.
+
+Plug the sound card into the FM-1, hold HOME and set INPUT to INTERFACE. These are referral links: buying through
+them supports murmur.
+
+## About
 
 Sound comes into the FM-1 over USB, either from a class-compliant USB audio interface plugged into it (USB host
 mode) or from a computer playing into it. murmur records the last few seconds into a buffer, and a flock of grains
@@ -16,26 +37,10 @@ stereo field, follow the flock. The screen shows the buffer with the flock flyin
 *The engine's flock, traced by `tests/render` (SWIRL 0.6, WIDTH 0.3): x is where in the buffer a grain reads, y is
 its stereo position, amber birds are sounding a grain.*
 
-**Status:** beta. The current version is **0.1.1-beta**. Install it from the
-[web installer](https://substatica.github.io/murmur-fm1/install/) (Chrome or Edge), or download its package,
-`murmur-0.1.1-beta.fwsc`, from the [releases page](https://github.com/substatica/murmur-fm1/releases). The FM-1
-shows the version on its boot screen and in OPTIONS (VERSION). It runs on the FM-1; the engine is also tested on a
-PC. [The site](https://substatica.github.io/murmur-fm1/) has the manual and an emulator that runs in the browser.
-The user's manual is [app/docs/MANUAL.md](app/docs/MANUAL.md); the design is [docs/DESIGN.md](docs/DESIGN.md).
-
-## Hardware you need
-
-- An M-VAVE FM-1.
-- For live input on its own: a class-compliant USB audio interface (USB Audio Class 1.0, 16-bit, 44.1 or 48 kHz,
-  1 or 2 inputs), with its own power or behind a powered USB hub. **The FM-1 does not power its USB port.**
-  A small USB sound card works: [Amazon](https://referrals.substatica.com/?sku=usb-sound-card),
-  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-sound-card). To power it, use a USB charge
-  splitter cable (a USB-C OTG Y cable with a charging input):
-  [Amazon](https://referrals.substatica.com/?sku=usb-charge-splitter),
-  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter). These are referral links:
-  buying through them supports murmur.
-- Or a computer: in normal (device) mode the FM-1 appears as a USB sound card called "MURMUR FM-1": play into
-  "murmur In" and record "murmur Out".
+**Status:** beta. Besides the web installer, the package `murmur-0.1.1-beta.fwsc` is on the
+[releases page](https://github.com/substatica/murmur-fm1/releases), for the command-line installer. The FM-1 shows
+the version on its boot screen and in OPTIONS (VERSION). It runs on the FM-1; the engine is also tested on a PC. The
+user's manual is [app/docs/MANUAL.md](app/docs/MANUAL.md); the design is [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Playing it
 
