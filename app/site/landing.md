@@ -4,8 +4,23 @@ murmur is live granular firmware for the M-VAVE FM-1. Play sound into it, from a
 and a flock of grains wheels through the last few seconds like a murmuration of starlings. Where each grain reads,
 and where it sits in the stereo field, follow the flock.
 
-**murmur makes no sound of its own.** It is an effect, not a synth: it needs audio coming in, from a computer or
-from a USB audio interface. Without an input it is silent.
+## Hardware required for FM-1 audio in
+
+**murmur makes no sound of its own.** It is an effect, not a synth: it needs audio coming in. Without an input it is
+silent.
+
+From a computer, a USB cable is all you need: the FM-1 shows up as a sound card called "MURMUR FM-1". Without a
+computer, you need two things:
+
+- **A USB sound card:** [Amazon](https://referrals.substatica.com/?sku=usb-sound-card),
+  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-sound-card). Any class-compliant USB audio
+  interface works.
+- **A USB charge splitter cable** to power it, because the FM-1 doesn't power its USB port (a USB-C OTG Y cable with
+  a charging input): [Amazon](https://referrals.substatica.com/?sku=usb-charge-splitter),
+  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter).
+
+Plug the sound card into the FM-1, hold HOME and set INPUT to INTERFACE. These are referral links: buying through
+them supports murmur.
 
 ![The boot screen: a murmuration streaming round the word MURMUR](img/intro.png "murmur starting")
 
@@ -21,22 +36,5 @@ This is version {{VERSION}}. You install it at your own risk, and the installer 
 - The [Source](https://github.com/substatica/murmur-fm1) is under GPL-3.0. It's built on fm1-base and felucca-bsp;
   its grains come from Mutable Instruments Clouds (Emilie Gillet, MIT) as ported by KARMA, and its USB host audio
   from JIANT FM.
-
-## Hardware required for FM-1 audio in
-
-From a computer, a USB cable is all you need: the FM-1 shows up as a sound card called "MURMUR FM-1".
-
-Without a computer, you need two things:
-
-- A class-compliant USB audio interface. A small USB sound card works:
-  [Amazon](https://referrals.substatica.com/?sku=usb-sound-card),
-  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-sound-card).
-- Power for it, because the FM-1 doesn't power its USB port. A USB charge splitter cable (a USB-C OTG Y cable with
-  a charging input) does this: [Amazon](https://referrals.substatica.com/?sku=usb-charge-splitter),
-  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter).
-
-Plug the interface into the FM-1, hold HOME and set INPUT to INTERFACE.
-
-These are referral links: buying through them supports murmur.
 
 M-VAVE and FM-1 are trademarks of their owners. murmur is not affiliated with M-VAVE or Mutable Instruments.
