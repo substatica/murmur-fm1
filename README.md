@@ -16,10 +16,12 @@ stereo field, follow the flock. The screen shows the buffer with the flock flyin
 *The engine's flock, traced by `tests/render` (SWIRL 0.6, WIDTH 0.3): x is where in the buffer a grain reads, y is
 its stereo position, amber birds are sounding a grain.*
 
-**Status:** beta. The current version is **0.1-beta**: its package, `murmur-0.1-beta.fwsc`, is on the
-[releases page](https://github.com/substatica/murmur-fm1/releases), and the FM-1 shows the version on its boot
-screen and in OPTIONS (VERSION). It runs on the FM-1; the engine is also tested on a PC. The user's manual is
-[app/docs/MANUAL.md](app/docs/MANUAL.md); the design is [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** beta. The current version is **0.1.1-beta**. Install it from the
+[web installer](https://substatica.github.io/murmur-fm1/install/) (Chrome or Edge), or download its package,
+`murmur-0.1.1-beta.fwsc`, from the [releases page](https://github.com/substatica/murmur-fm1/releases). The FM-1
+shows the version on its boot screen and in OPTIONS (VERSION). It runs on the FM-1; the engine is also tested on a
+PC. [The site](https://substatica.github.io/murmur-fm1/) has the manual and an emulator that runs in the browser.
+The user's manual is [app/docs/MANUAL.md](app/docs/MANUAL.md); the design is [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Hardware you need
 
@@ -63,14 +65,14 @@ the browser emulator there is no USB audio, so murmur granulates a demo sound of
 `PLAT_WEB` only). To build the site, use WSL with Emscripten 6.0.10 (`source ~/emsdk/emsdk_env.sh`):
 
 ```sh
-sh tools/build.sh --release 0.1-beta                                   # app/build/murmur-0.1-beta.fwsc, identity FM-1_68000100
-python3 platform/fm1-base/tools/build.py app --web --release 0.1-beta  # the emulator: app/build/emu
-python3 platform/fm1-base/tools/make_site.py app app/build/murmur-0.1-beta.fwsc 0.1-beta app/build/site
+sh tools/build.sh --release 0.1.1-beta                                   # app/build/murmur-0.1.1-beta.fwsc, identity FM-1_68000101
+python3 platform/fm1-base/tools/build.py app --web --release 0.1.1-beta  # the emulator: app/build/emu
+python3 platform/fm1-base/tools/make_site.py app app/build/murmur-0.1.1-beta.fwsc 0.1.1-beta app/build/site
 ```
 
-`--release` sets the version the FM-1 shows (0.1-BETA; a build without it says DEV). To check the site locally, run
+`--release` sets the version the FM-1 shows (0.1.1-BETA; a build without it says DEV). To check the site locally, run
 `python3 -m http.server -d app/build/site`. Then
-`sh platform/fm1-base/tools/publish_site.sh app 0.1-beta` pushes it to the `gh-pages` branch. GitHub Pages needs the
+`sh platform/fm1-base/tools/publish_site.sh app 0.1.1-beta` pushes it to the `gh-pages` branch. GitHub Pages needs the
 repository to be public (or a paid plan). `fm1.toml`'s `install` and `site` already point at
 `substatica.github.io/murmur-fm1`.
 

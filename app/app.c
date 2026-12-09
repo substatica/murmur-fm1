@@ -27,7 +27,7 @@
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACTORY+USER, USER,
  *               USER+FACTORY), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
  *               was left, LAST; OFF: as MURMUR), MIDI CH, STATUS (read only: the load, dropouts, flash holds),
- *               VERSION (read only: the firmware's, as on the boot screen: 0.1-BETA; DEV a build without --release)
+ *               VERSION (read only: the firmware's, as on the boot screen: 0.1.1-BETA; DEV a build without --release)
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
  *               cloud at PITCH; OPTIONS' KEY SCALE maps the keys to a scale or to intervals
  *   OCT- OCT+   the keys' octave                  SAVE            the user presets, listed: SELECT a slot, PLAY
