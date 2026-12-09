@@ -56,6 +56,13 @@ can record murmur's sound from the input named "murmur Out".
 and then READY once the interface is found. **The FM-1 does not power its USB port**, so the interface needs its own
 power or a powered USB hub.
 
+A small USB sound card works as the interface. You can buy one from
+[Amazon](https://referrals.substatica.com/?sku=usb-sound-card) or
+[AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-sound-card). To give it power, use a USB charge
+splitter cable from [Amazon](https://referrals.substatica.com/?sku=usb-charge-splitter) or
+[AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter). It's a USB-C OTG Y cable with
+a charging input. These are referral links: buying through them supports murmur.
+
 The FM-1 always starts in computer mode, so a computer can always reach it for an update. Switch to INTERFACE again
 after each power-on.
 
