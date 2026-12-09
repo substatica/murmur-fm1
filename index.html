@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MURMUR · live granular murmurations for the FM-1</title>
+<meta name="description" content="MURMUR, live granular murmurations for the FM-1 for MURMUR, a firmware for the M-VAVE FM-1.">
+<style>
+/* paper and ink: warm white paper, ink-blue type, vermilion for what is played, mustard for asides; a shade of the
+   paper for code and callouts (CTL-1's; a firmware may restyle its site) */
+:root {
+  --paper: #fbf8f1; --sheet: #efe9dc; --rule: #ddd4c2; --ink: #1e2b5a; --muted: #5d6585;
+  --hot: #e5482e; --hot-t: #f8d3c9; --cool: #d9a21b; --cool-t: #f5e4b8;
+  --hot-ink: #c23a22;                                 /* the vermilion as text: 4.5:1 on the paper */
+  color-scheme: light;
+}
+body {
+  background: var(--paper); color: var(--ink); margin: 0;
+  font: 400 17px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  padding-inline: 16px; padding-block: 32px 64px;
+}
+main { max-width: 46rem; margin: 0 auto; }
+.page > .site { max-width: 46rem; margin-inline: auto; }
+main:focus { outline: none; }
+h1, h2, h3 { font-family: inherit; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2.2rem; font-weight: 700; margin: 0 0 .4rem; letter-spacing: .02em; }
+h2 { font-size: 1.3rem; font-weight: 700; margin: 3rem 0 .8rem; padding-top: .8rem; border-top: 2px solid var(--ink); }
+h2 .num { color: var(--hot); margin-right: .5em; font-variant-numeric: tabular-nums; }
+h3 { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 .5rem; }
+p, li { max-width: 65ch; }
+p { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+li { margin: .2rem 0; }
+li::marker { color: var(--hot); }
+strong { font-weight: 700; }
+a { color: var(--ink); text-decoration-color: var(--hot); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { background: var(--hot-t); }
+:focus-visible { outline: 3px solid var(--hot-ink); outline-offset: 2px; }
+.skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 1; }
+.skip:focus { top: 0; }
+code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; }
+code { background: var(--sheet); padding: .08em .35em; border-radius: 3px; }
+pre { background: var(--sheet); border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.45; margin: 0 0 1.2rem; }
+pre code { background: none; padding: 0; font-size: inherit; }
+hr { display: none; }
+.table { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; color: var(--muted); border-bottom: 2px solid var(--ink); }
+td:first-child { white-space: nowrap; }
+.lede { margin-bottom: 1.6rem; }
+.status { background: var(--sheet); border-radius: 6px; padding: 12px 16px; }
+.status p { margin: 0; }
+.site { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.2rem; margin: 0 0 1.6rem; padding-bottom: .5rem; border-bottom: 2px solid var(--ink); }
+.site .home { font-size: 1.1rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.site .home:hover { color: var(--hot-ink); background: none; }
+.site nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .92rem; }
+.site nav a { color: var(--ink); text-underline-offset: 3px; }
+.site nav a[aria-current] { text-decoration: none; color: var(--hot-ink); }
+a.home { color: inherit; text-decoration: none; }
+a.home:hover { background: none; color: var(--hot-ink); }
+main > a.home { display: inline-block; font-size: .9rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .4rem; }
+.callout { border-left: 4px solid var(--cool); background: var(--cool-t); padding: 10px 16px; margin: 0 0 1.2rem; max-width: 65ch; border-radius: 0 6px 6px 0; }
+.callout p { margin: 0; }
+details { background: var(--sheet); border-radius: 6px; padding: 0 16px; margin: 0 0 1.2rem; }
+details > summary { cursor: pointer; padding: 10px 0; }
+details[open] > summary { margin-bottom: .4rem; }
+details > :last-child { margin-bottom: 1rem; }
+.swatch { display: inline-block; width: .7em; height: .7em; margin-right: .4em; vertical-align: .02em; }
+nav.contents ol { columns: 2 14rem; column-gap: 2rem; padding-left: 1.3rem; }
+.figs { display: flex; flex-wrap: wrap; gap: 20px; margin: .4rem 0 1.6rem; }
+figure { margin: 0; flex: 0 1 auto; }
+figure img { display: block; max-width: 100%; height: auto; }
+figure.shot img { width: 300px; image-rendering: pixelated; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule); }
+figure.wide { flex-basis: 100%; }
+figure.wide img { width: 100%; }
+figcaption { color: var(--muted); font-size: .88rem; margin-top: .4rem; max-width: 300px; }
+figure.wide figcaption { max-width: none; }
+nav.contents li { break-inside: avoid; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="page">
+<main id="content" tabindex="-1">
+<a class="home" href="../">MURMUR</a>
+<h1>murmur</h1>
+<p>murmur is live granular firmware for the M-VAVE FM-1. Play sound into it, from a computer or a USB audio interface, and a flock of grains wheels through the last few seconds like a murmuration of starlings. Where each grain reads, and where it sits in the stereo field, follow the flock.</p>
+<h2 id="hardware-required-for-fm-1-audio-in">Hardware required for FM-1 audio in</h2>
+<p><strong>murmur makes no sound of its own.</strong> It is an effect, not a synth: it needs audio coming in. Without an input it is silent.</p>
+<p>From a computer, a USB cable is all you need: the FM-1 shows up as a sound card called "MURMUR FM-1". Without a computer, you need two things:</p>
+<ul><li><strong>A USB sound card:</strong> <a href="https://referrals.substatica.com/?sku=usb-sound-card">Amazon</a>, <a href="https://referrals.substatica.com/?sku=ali-express-usb-sound-card">AliExpress</a>. Any class-compliant USB audio interface works.</li><li><strong>A USB charge splitter cable</strong> to power it, because the FM-1 doesn't power its USB port (a USB-C OTG Y cable with a charging input): <a href="https://referrals.substatica.com/?sku=usb-charge-splitter">Amazon</a>, <a href="https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter">AliExpress</a>.</li></ul>
+<p>Plug the sound card into the FM-1, hold HOME and set INPUT to INTERFACE. These are referral links: buying through them supports murmur.</p>
+<div class="figs"><figure class="shot"><img src="img/intro.png" alt="The boot screen: a murmuration streaming round the word MURMUR" loading="lazy"><figcaption>murmur starting</figcaption></figure><figure class="shot"><img src="img/murmuration.gif" alt="The flock over the recording: oldest sound left, now right; lit birds are sounding a grain" loading="lazy"><figcaption>The flock at work</figcaption></figure></div>
+<p>This is version 0.1.1-beta. You install it at your own risk, and the installer can put M-VAVE's own firmware back.</p>
+<ul><li><a href="emu/">Try it in the browser</a>. It runs the same code as the FM-1. The browser has no USB audio, so there murmur granulates a demo sound of its own.</li><li><a href="install/">Install</a> it from Chrome or Edge, with the FM-1 connected by USB.</li><li>The <a href="manual/">Manual</a> explains getting sound in, the pages, the flock's species, the arpeggiator, presets and MIDI.</li><li><a href="firmware/murmur-0.1.1-beta.fwsc">Download murmur-0.1.1-beta.fwsc</a> to use the command-line installer: <code>python3 tools/fm1_install.py murmur-0.1.1-beta.fwsc</code>.</li><li>The <a href="https://github.com/substatica/murmur-fm1">Source</a> is under GPL-3.0. It's built on fm1-base and felucca-bsp; its grains come from Mutable Instruments Clouds (Emilie Gillet, MIT) as ported by KARMA, and its USB host audio from JIANT FM.</li></ul>
+<p>M-VAVE and FM-1 are trademarks of their owners. murmur is not affiliated with M-VAVE or Mutable Instruments.</p>
+</main>
+</div>
+</body>
+</html>

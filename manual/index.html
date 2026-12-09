@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MURMUR: murmur</title>
+<meta name="description" content="murmur for MURMUR, a firmware for the M-VAVE FM-1.">
+<style>
+/* paper and ink: warm white paper, ink-blue type, vermilion for what is played, mustard for asides; a shade of the
+   paper for code and callouts (CTL-1's; a firmware may restyle its site) */
+:root {
+  --paper: #fbf8f1; --sheet: #efe9dc; --rule: #ddd4c2; --ink: #1e2b5a; --muted: #5d6585;
+  --hot: #e5482e; --hot-t: #f8d3c9; --cool: #d9a21b; --cool-t: #f5e4b8;
+  --hot-ink: #c23a22;                                 /* the vermilion as text: 4.5:1 on the paper */
+  color-scheme: light;
+}
+body {
+  background: var(--paper); color: var(--ink); margin: 0;
+  font: 400 17px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  padding-inline: 16px; padding-block: 32px 64px;
+}
+main { max-width: 46rem; margin: 0 auto; }
+.page > .site { max-width: 46rem; margin-inline: auto; }
+main:focus { outline: none; }
+h1, h2, h3 { font-family: inherit; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2.2rem; font-weight: 700; margin: 0 0 .4rem; letter-spacing: .02em; }
+h2 { font-size: 1.3rem; font-weight: 700; margin: 3rem 0 .8rem; padding-top: .8rem; border-top: 2px solid var(--ink); }
+h2 .num { color: var(--hot); margin-right: .5em; font-variant-numeric: tabular-nums; }
+h3 { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 .5rem; }
+p, li { max-width: 65ch; }
+p { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+li { margin: .2rem 0; }
+li::marker { color: var(--hot); }
+strong { font-weight: 700; }
+a { color: var(--ink); text-decoration-color: var(--hot); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { background: var(--hot-t); }
+:focus-visible { outline: 3px solid var(--hot-ink); outline-offset: 2px; }
+.skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 1; }
+.skip:focus { top: 0; }
+code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; }
+code { background: var(--sheet); padding: .08em .35em; border-radius: 3px; }
+pre { background: var(--sheet); border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.45; margin: 0 0 1.2rem; }
+pre code { background: none; padding: 0; font-size: inherit; }
+hr { display: none; }
+.table { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; color: var(--muted); border-bottom: 2px solid var(--ink); }
+td:first-child { white-space: nowrap; }
+.lede { margin-bottom: 1.6rem; }
+.status { background: var(--sheet); border-radius: 6px; padding: 12px 16px; }
+.status p { margin: 0; }
+.site { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.2rem; margin: 0 0 1.6rem; padding-bottom: .5rem; border-bottom: 2px solid var(--ink); }
+.site .home { font-size: 1.1rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.site .home:hover { color: var(--hot-ink); background: none; }
+.site nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .92rem; }
+.site nav a { color: var(--ink); text-underline-offset: 3px; }
+.site nav a[aria-current] { text-decoration: none; color: var(--hot-ink); }
+a.home { color: inherit; text-decoration: none; }
+a.home:hover { background: none; color: var(--hot-ink); }
+main > a.home { display: inline-block; font-size: .9rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .4rem; }
+.callout { border-left: 4px solid var(--cool); background: var(--cool-t); padding: 10px 16px; margin: 0 0 1.2rem; max-width: 65ch; border-radius: 0 6px 6px 0; }
+.callout p { margin: 0; }
+details { background: var(--sheet); border-radius: 6px; padding: 0 16px; margin: 0 0 1.2rem; }
+details > summary { cursor: pointer; padding: 10px 0; }
+details[open] > summary { margin-bottom: .4rem; }
+details > :last-child { margin-bottom: 1rem; }
+.swatch { display: inline-block; width: .7em; height: .7em; margin-right: .4em; vertical-align: .02em; }
+nav.contents ol { columns: 2 14rem; column-gap: 2rem; padding-left: 1.3rem; }
+.figs { display: flex; flex-wrap: wrap; gap: 20px; margin: .4rem 0 1.6rem; }
+figure { margin: 0; flex: 0 1 auto; }
+figure img { display: block; max-width: 100%; height: auto; }
+figure.shot img { width: 300px; image-rendering: pixelated; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule); }
+figure.wide { flex-basis: 100%; }
+figure.wide img { width: 100%; }
+figcaption { color: var(--muted); font-size: .88rem; margin-top: .4rem; max-width: 300px; }
+figure.wide figcaption { max-width: none; }
+nav.contents li { break-inside: avoid; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="page">
+<main id="content" tabindex="-1">
+<a class="home" href="../">MURMUR</a>
+<h1>murmur</h1>
+<p>murmur is a live granular processor for the M-VAVE FM-1. Sound comes in over USB, from a computer or from a USB audio interface plugged into the FM-1. murmur keeps the last few seconds of it, and a flock of grains wheels through that recording like a murmuration of starlings. Where each grain reads and where it sits in the stereo field follow the flock, and the screen shows the recording with the flock flying over it.</p>
+<div class="callout"><p><strong>murmur makes no sound of its own.</strong> It is an effect, not a synth: it needs audio coming in over USB, from a computer or from a USB audio interface plugged into the FM-1. With nothing coming in, the keys, PLAY and ARP are silent. See Getting sound in.</p></div>
+<div class="figs"><figure class="shot"><img src="img/screen-grain.png" alt="The GRAIN page: the recording as a waveform, the window shaded on it, the flock as dots in the window, then POS, SIZE, DENS and PITCH" loading="lazy"><figcaption>murmur's GRAIN page</figcaption></figure></div>
+<hr>
+<nav class="contents" aria-label="Contents"><h2 id="contents">Contents</h2>
+<ol><li><a href="#s1">Install</a></li><li><a href="#s2">Getting sound in</a></li><li><a href="#s3">The screen</a></li><li><a href="#s4">The pages</a></li><li><a href="#s5">The buttons and keys</a></li><li><a href="#s6">Presets and saving</a></li><li><a href="#s7">Options</a></li><li><a href="#s8">MIDI</a></li><li><a href="#s9">Troubleshooting</a></li></ol>
+</nav>
+<hr>
+<h2 id="s1"><span class="num">1</span>Install</h2>
+<p>To install it from the browser, use Chrome or Edge. Connect the FM-1 by USB, open the installer and press Install. The browser asks once to allow MIDI, so allow it. Don't unplug the cable while it writes.</p>
+<p>To install it from a terminal, run <code>python3 tools/fm1_install.py murmur-VERSION.fwsc</code> from fm1-base.</p>
+<p>To try it first, open the emulator. It runs the same code in your browser. The browser has no USB audio, so there murmur plays a soft demo sound of its own in place of an input.</p>
+<p>To go back to the stock firmware, use the installer's last section, which writes M-VAVE's own firmware back.</p>
+<hr>
+<h2 id="s2"><span class="num">2</span>Getting sound in</h2>
+<p><strong>murmur only processes what comes in. It has no sound of its own</strong>: no oscillators, no samples. Without an input the keys, PLAY and ARP make no sound, because they play grains of the recording, and the recording is empty. Use one of these two:</p>
+<p><strong>From a computer.</strong> Connect the FM-1 to the computer by USB. It shows up as a sound card called "MURMUR FM-1". Play audio to the output named "murmur In" (on Windows, "Speakers (murmur In)"), and murmur granulates it. The computer can record murmur's sound from the input named "murmur Out".</p>
+<p><strong>From an audio interface.</strong> Plug a class-compliant USB audio interface (USB Audio Class 1.0, 16-bit, 44.1 or 48 kHz, one or two inputs) into the FM-1. Hold HOME for OPTIONS and set INPUT to INTERFACE. The header says USB IN and then READY once the interface is found. <strong>The FM-1 does not power its USB port</strong>, so the interface needs its own power or a powered USB hub.</p>
+<p>A small USB sound card works as the interface. You can buy one from <a href="https://referrals.substatica.com/?sku=usb-sound-card">Amazon</a> or <a href="https://referrals.substatica.com/?sku=ali-express-usb-sound-card">AliExpress</a>. To give it power, use a USB charge splitter cable from <a href="https://referrals.substatica.com/?sku=usb-charge-splitter">Amazon</a> or <a href="https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter">AliExpress</a>. It's a USB-C OTG Y cable with a charging input. These are referral links: buying through them supports murmur.</p>
+<p>The FM-1 always starts in computer mode, so a computer can always reach it for an update. Switch to INTERFACE again after each power-on.</p>
+<p>The input can be stereo. murmur records it summed to mono, then the grains are spread across the stereo field by the flock. The dry signal (MIX) stays stereo.</p>
+<hr>
+<h2 id="s3"><span class="num">3</span>The screen</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table: The screen (Part, What it shows)"><table><thead><tr><th>Part</th><th>What it shows</th></tr></thead><tbody><tr><td>Header</td><td>The preset's name, with <code>*</code> once you've changed something. On the right, the page and its row (FX ARP), and the USB input. After a change, a message shows here for a moment.</td></tr><tr><td>The view</td><td>The recording as a waveform, the oldest sound on the left and now on the right. The shaded band is the window the grains read from. The dots are the birds, one per grain, lit white while their grain sounds. Up and down is the stereo field.</td></tr><tr><td>The page</td><td>The page names, this one lit, and its four parameters with their values. A mark down the right edge shows when a page has more rows.</td></tr><tr><td>Footer</td><td>The input level, the recording's length, the KEY SCALE, the octave, the grains sounding, and FROZEN or LIVE.</td></tr></tbody></table></div>
+<hr>
+<h2 id="s4"><span class="num">4</span>The pages</h2>
+<p>K1 to K4 play the four parameters on the page. Each page has a button, and the buttons run in the same order as the pages: HOME for GRAIN, then FX, SEL (FLOCK), ENV, LFO, EDIT (MOTION) and GLO (GLOBAL). The SELECT knob scrolls through them. FX and FLOCK have more than one row of four: ALGO scrolls the rows, and pressing FX again goes to its next row.</p>
+<h3 id="grain">GRAIN</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: GRAIN (Knob, What it does)"><table><thead><tr><th>Knob</th><th>What it does</th></tr></thead><tbody><tr><td>POS</td><td>Where in the recording the window sits, from now back to the oldest sound.</td></tr><tr><td>SIZE</td><td>Each grain's length, 10 ms to 0.73 s.</td></tr><tr><td>DENS</td><td>How often grains start. Noon is none. Right of noon, grains at random (RND); left of noon, at a steady rate.</td></tr><tr><td>PITCH</td><td>−48 to +48 semitones. The grains already sounding glide to it.</td></tr></tbody></table></div>
+<h3 id="fx">FX</h3>
+<p>Five rows, each with its own name in the header.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table: FX (Row, Knobs)"><table><thead><tr><th>Row</th><th>Knobs</th></tr></thead><tbody><tr><td>REVERB</td><td>DETUNE (each grain's own small pitch spread), REVERB (how much), DECAY, DAMP (darker)</td></tr><tr><td>DELAY</td><td>TIME (10 ms to 0.74 s), REPEATS, TONE, LEVEL</td></tr><tr><td>DRIVE</td><td>DRIVE (how hard), TYPE (SOFT, HARD, FOLD, BITS), TONE, LEVEL</td></tr><tr><td>CHORUS</td><td>RATE, DEPTH, MIX</td></tr><tr><td>ARP</td><td>RATE, INTERVAL, DIR. See ARP below.</td></tr></tbody></table></div>
+<div class="figs"><figure class="shot"><img src="img/screen-arp.png" alt="The FX page on its ARP row: RATE 3.1 Hz, INTERVAL 5TH, DIR UP+DN" loading="lazy"><figcaption>FX, the ARP row</figcaption></figure></div>
+<h3 id="flock">FLOCK</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: FLOCK (Knob, What it does)"><table><thead><tr><th>Knob</th><th>What it does</th></tr></thead><tbody><tr><td>WIDTH</td><td>How much of the recording the window takes in.</td></tr><tr><td>SWIRL</td><td>How fast and restless the flock is. 0 freezes it.</td></tr><tr><td>SPREAD</td><td>How wide the grains spread across the stereo field.</td></tr><tr><td>SCATTER</td><td>Moves each grain's start a random amount along the recording, so no slice repeats.</td></tr></tbody></table></div>
+<p>The second row is <strong>SPECIES</strong>, how the flock flies, after real birds:</p>
+<ul><li><strong>STARLING</strong>: a murmuration, after a scientific model of real starling flocks: each bird follows its seven or so nearest neighbours and banks into its turns, so turns sweep through the flock. Agitation waves skitter across it now and then.</li><li><strong>DUNLIN</strong>: a tight flock that turns all at once, flashing louder as it turns.</li><li><strong>GOOSE</strong>: a loose V that flies across the window and off the other side, then comes back the other way. The grains come down the V from its point, like a strum. It's silent while it's out of sight.</li><li><strong>PIGEON</strong>: a leader followed down the ranks, so each move echoes.</li><li><strong>JACKDAW</strong>: pairs, so grains come in twos.</li><li><strong>SWALLOW</strong>: a funnel spiralling down into one place and out again.</li></ul>
+<div class="figs"><figure class="shot"><img src="img/screen-flock.png" alt="The FLOCK page: WIDTH, SWIRL, SPREAD and SCATTER" loading="lazy"><figcaption>FLOCK</figcaption></figure></div>
+<h3 id="env">ENV</h3>
+<p>FADE IN, FADE OUT and CURVE shape each grain, and the shape is drawn under them. A short fade in with a long fade out gives plucked grains. The reverse gives swells. GRAINS caps how many sound at once, up to 24.</p>
+<h3 id="lfo">LFO</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: LFO (Knob, What it does)"><table><thead><tr><th>Knob</th><th>What it does</th></tr></thead><tbody><tr><td>RATE</td><td>0.02 to 10 Hz.</td></tr><tr><td>DEPTH</td><td>How far it moves its destination. 0 is off.</td></tr><tr><td>SHAPE</td><td>SINE, TRI, SAW, SQUARE, S+H (a new random value each cycle) or DRIFT (glides between random values).</td></tr><tr><td>DEST</td><td>What it moves: any of the sound's parameters, the effects' too, or GRAIN LVL, a tremolo on the grains.</td></tr></tbody></table></div>
+<p>The knob you're modulating still shows where you set it. The sound follows the LFO.</p>
+<h3 id="motion">MOTION</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: MOTION (Knob, What it does)"><table><thead><tr><th>Knob</th><th>What it does</th></tr></thead><tbody><tr><td>MODE</td><td>MURMUR (the flock), or FWD / REV: a playhead sweeping the window, with the birds as a field of stars around it.</td></tr><tr><td>SPEED</td><td>FWD and REV only: one sweep in 20 s down to 0.2 s.</td></tr><tr><td>FORM</td><td>MURMUR only: draws the flock into a turning 3D shape, from SPHERE through to HOPF. Near birds sound louder.</td></tr><tr><td>MORPH</td><td>MURMUR only: the flock wanders between the shapes and the free flock by itself.</td></tr></tbody></table></div>
+<h3 id="global">GLOBAL</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: GLOBAL (Knob, What it does)"><table><thead><tr><th>Knob</th><th>What it does</th></tr></thead><tbody><tr><td>GAIN</td><td>The input's level, −24 to +24 dB, before anything else.</td></tr><tr><td>FDBK</td><td>Feeds the grains back into the recording.</td></tr><tr><td>MIX</td><td>Dry against wet.</td></tr><tr><td>QUAL</td><td>FULL (2.97 s), HALF (5.94 s) or LOFI (11.9 s). Changing it clears the recording.</td></tr></tbody></table></div>
+<hr>
+<h2 id="s5"><span class="num">5</span>The buttons and keys</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table: The buttons and keys (Control, What it does)"><table><thead><tr><th>Control</th><th>What it does</th></tr></thead><tbody><tr><td>HOME</td><td>Back to the GRAIN page. Hold it for OPTIONS.</td></tr><tr><td>REC</td><td>FREEZE: the recording stops, and the flock keeps playing what it holds. Press again to go live.</td></tr><tr><td>PLAY</td><td>One grain now.</td></tr><tr><td>ARP</td><td>Turns the arpeggiator on and off. It lights while it's on.</td></tr><tr><td>SEQ</td><td>Rolls a random sound. GAIN and QUAL stay as they are.</td></tr><tr><td>SAVE</td><td>The user presets. See Presets and saving.</td></tr><tr><td>OCT− · OCT+</td><td>The keys' octave.</td></tr><tr><td>PRESET knob</td><td>The next or previous preset.</td></tr><tr><td>Keys</td><td>While you hold a key, grains stream at its pitch (C4 is the sound's own pitch), alongside the cloud. A chord plays each note, up to six. OPTIONS' KEY SCALE maps the keys to a scale.</td></tr></tbody></table></div>
+<h3 id="arp">ARP</h3>
+<p>ARP steps each grain through a pattern of notes above its pitch, so the cloud plays the live sound as an arpeggio. Its settings are on FX's ARP row:</p>
+<ul><li><strong>RATE</strong>: GRAIN (each new grain takes the next note, so DENS sets the pace), or a clock from 0.1 to 20 Hz.</li><li><strong>INTERVAL</strong>: OCTAVE, 2 OCT, 5TH, 4TH, MAJOR, MINOR, SUS4, MAJ7, MIN7 or PENTA.</li><li><strong>DIR</strong>: UP, DOWN, UP+DN or RANDOM.</li></ul>
+<hr>
+<h2 id="s6"><span class="num">6</span>Presets and saving</h2>
+<p>Turn PRESET to step through ten factory presets (MURMUR, VAST, SHIMMER, GLASS, DRIFT, TIDE, PULSE, SWARM, ORBIT, DEEP) and your own. A preset glides in over OPTIONS' GLIDE time.</p>
+<p>Press SAVE for your 16 user preset slots. Turn SELECT to pick one. PLAY loads it, OCT− deletes it (press OCT− again to confirm), and SAVE again names it and saves it there. HOME leaves.</p>
+<div class="figs"><figure class="shot"><img src="img/screen-save.png" alt="The user presets: U01 to U05, and the help: SAVE save, PLAY load, OCT− delete" loading="lazy"><figcaption>SAVE</figcaption></figure></div>
+<p>To name a preset, type on the keys (A to Z from F3, a space on the top key), or turn K1 for the letter and K2 to move the cursor. OCT+ erases. SAVE saves, and HOME goes back without saving.</p>
+<p>Pressing SAVE also saves your current sound and options, so the next power-on starts from there (unless RESTORE is off). murmur never saves by itself: if you power off without pressing SAVE, the changes since you last pressed it are lost.</p>
+<hr>
+<h2 id="s7"><span class="num">7</span>Options</h2>
+<p>Hold HOME. Turn SELECT to pick a row and any knob to change it. HOME goes back.</p>
+<div class="figs"><figure class="shot"><img src="img/screen-options.png" alt="OPTIONS: INPUT, BIRDS, COLOR, SAVER, SAVER AFTER, KEY SCALE" loading="lazy"><figcaption>OPTIONS</figcaption></figure></div>
+<div class="table" tabindex="0" role="region" aria-label="Table: Options (Option, What it does)"><table><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody><tr><td>INPUT</td><td>COMPUTER or INTERFACE (an audio interface plugged into the FM-1). Never kept: the FM-1 starts in COMPUTER.</td></tr><tr><td>BIRDS</td><td>FREE: the flock may swoop out of the window and back. INSIDE: it stays in.</td></tr><tr><td>COLOR</td><td>The screen's accent: GREEN, AMBER, CYAN, RED or MONO.</td></tr><tr><td>SAVER</td><td>After SAVER AFTER untouched: OFF, FLOCK (the birds alone), WAVE+FLOCK (the birds over the window's waveform) or FULL (the whole view, full screen). Any touch wakes it.</td></tr><tr><td>SAVER AFTER</td><td>How long untouched before the saver shows: 10 s, 30 s (at first), 1, 2, 5 or 10 min.</td></tr><tr><td>KEY SCALE</td><td>What the keys play: CHROM, MAJOR, MINOR, PENTA, MIN PENTA, 4TH+5TH or 5TH+OCT.</td></tr><tr><td>PRESETS</td><td>What the PRESET knob steps through: FACTORY, FACTORY+USER, USER or USER+FACTORY.</td></tr><tr><td>GLIDE</td><td>How long a preset takes to glide in: OFF to 10 s.</td></tr><tr><td>RESTORE</td><td>ON: power-on as you left it. OFF: power-on as MURMUR.</td></tr><tr><td>MIDI CH</td><td>ALL or 1 to 16.</td></tr><tr><td>STATUS</td><td>Read only, as <code>17% PK 25% XR 0 H 0</code>: the CPU load; PK, the slowest block of sound in the last second as a share of the time it has (near 100%, sound is about to drop out); XR, audio dropouts; H, saves that interrupted the sound.</td></tr><tr><td>VERSION</td><td>Read only: the firmware's version, as <code>0.1.1-BETA</code>. The boot screen shows it too, under MURMUR.</td></tr></tbody></table></div>
+<div class="figs"><figure class="shot"><img src="img/screen-saver.png" alt="The FULL screen saver: the whole recording, the window and the flock across the whole screen" loading="lazy"><figcaption>SAVER FULL</figcaption></figure></div>
+<hr>
+<h2 id="s8"><span class="num">8</span>MIDI</h2>
+<p>MIDI comes in over USB. Notes play like the keys, snapped to KEY SCALE. CC 20 to 62 set the parameters, CC 64 (sustain) is FREEZE, and program changes 0 to 9 load the factory presets and 10 to 25 the user slots.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table: MIDI (CC, Parameter)"><table><thead><tr><th>CC</th><th>Parameter</th></tr></thead><tbody><tr><td>20–23</td><td>POS, SIZE, DENS, PITCH</td></tr><tr><td>24–27</td><td>FADE IN, FADE OUT, CURVE, GRAINS</td></tr><tr><td>28–31</td><td>WIDTH, SWIRL, SPREAD, SCATTER</td></tr><tr><td>32–35</td><td>MODE, SPEED, FORM, MORPH</td></tr><tr><td>36–39</td><td>DETUNE, REVERB, DECAY, DAMP</td></tr><tr><td>40–43</td><td>delay TIME, REPEATS, TONE, LEVEL</td></tr><tr><td>44–47</td><td>GAIN, FDBK, MIX, QUAL</td></tr><tr><td>48</td><td>SPECIES</td></tr><tr><td>49–52</td><td>DRIVE, TYPE, TONE, LEVEL</td></tr><tr><td>53–55</td><td>chorus RATE, DEPTH, MIX</td></tr><tr><td>56–59</td><td>LFO RATE, DEPTH, SHAPE, DEST</td></tr><tr><td>60–62</td><td>ARP RATE, INTERVAL, DIR</td></tr></tbody></table></div>
+<hr>
+<h2 id="s9"><span class="num">9</span>Troubleshooting</h2>
+<p>If you hear nothing, check that sound is coming in: murmur has no sound of its own, and the IN meter in the footer moves with the input. Check that DENS isn't at noon (no grains), and that MIX isn't all the way dry.</p>
+<p>If an audio interface isn't found, give it power (the FM-1 doesn't power its USB port), and set INPUT to INTERFACE again. It must be USB Audio Class 1.0, 16-bit, at 44.1 or 48 kHz.</p>
+<p>If you hear crackles, hold HOME and look at STATUS. If XR rises (or PK sits near 100%), try fewer GRAINS. If H rises, it's a save interrupting the sound.</p>
+<p>If the installer doesn't find the FM-1, use Chrome or Edge, allow MIDI when the browser asks, and close other programs that use the FM-1's MIDI port. If INPUT is on INTERFACE, switch the FM-1 off and on first: it starts in computer mode.</p>
+<p>If the FM-1 doesn't start after an install, it starts in SAFE MODE after two failed starts. USB still works, so the web installer can reach it: install again, or put the stock firmware back.</p>
+<hr>
+<p>murmur is free software under the GPL-3.0. It's built on fm1-base and felucca-bsp. Its grains come from Mutable Instruments Clouds (Emilie Gillet, MIT) as ported by KARMA, and its USB host audio from JIANT FM. murmur is not affiliated with or endorsed by Mutable Instruments or M-VAVE. M-VAVE and FM-1 are trademarks of their owners.</p>
+</main>
+</div>
+</body>
+</html>
