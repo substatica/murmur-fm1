@@ -69,7 +69,7 @@ Behaviour kept from upstream:
 | The LFO, DRIVE and CHORUS state | ~60 B | RAM |
 | The engine's code (all of `grain.c`'s unit but `fl_shape`) | 26 KiB | RAM code (.app_ram) |
 
-As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,880 of 98,304, RAM code 31,484 of 32,768 (fm1-base's own 4.9 KiB, the engine's 26 KiB). Memory is now nearly full. A new large buffer needs
+As built: pool 335,788 of 344,064 bytes (fm1-base keeps 8 KiB spare: 8,276 left), RAM 97,896 of 98,304, RAM code 31,496 of 32,768 (fm1-base's own 4.9 KiB, the engine's 26 KiB). Memory is now nearly full. A new large buffer needs
 something given back (the delay line could halve to 0.37 s, or the canvas shrink); more engine code than ~1.3 KiB
 needs some of it left in the flash (as `fl_shape`).
 
@@ -177,7 +177,12 @@ input (USB, 24-bit stereo) ─► mono, 16-bit ─► + feedback ─► record a
   input (its receive runs in the render) to overrun and drop packets on the FM-1; now as the other species. Alignment sums the neighbours' velocities (all near the cruise speed) instead of each one's heading, a square root a neighbour saved: on the FM-1 STARLING is now the lightest species (the engine's slowest block ~17–24% of its time, STATUS' PK; the others 19–25%). Pearce et al.'s projection rule (steering toward the flock's edges against the sky) was read and
   left out: it sorts each bird's view every step and its findings are for flocks of hundreds. Every 4–10 s, an
   agitation wave, a band of birds skittering side to side that sweeps across the
-  flock (its grains flutter across the stereo field). **DUNLIN**: tight and fast, turning all at once every 1.5–3 s:
+  flock (its grains flutter across the stereo field). The skitter (~6 Hz) and GOOSE's arms each have their own phase,
+  wrapped at 2π. Both once took it from the species' clock times a rate, and `fl_sin` brings its argument in one turn
+  at a time, so the longer the clock ran, the more each read cost: on the FM-1, VAST (these waves at full tilt) overran
+  after ~10 minutes of play. The clock is kept under 256 s, and the times read against it (the next event, DUNLIN's
+  turn) move with it. At 65,536 s a float's step is 7.8 ms, more than twice the flock's 2.9 ms step, so adding it
+  changed nothing: the clock used to stop there, after ~18 h, and the waves and turns stopped with it. **DUNLIN**: tight and fast, turning all at once every 1.5–3 s:
   one bird turns and the turn spreads from it through the flock in under half a second; each bird flashes (its grains
   louder, from 0.7) as it turns. **GOOSE**: passes. A loose V (uneven spacing, each follower drifting lazily from its place, the arms opening and closing out of step) comes in from off the window on one side, flies straight across it on a gentle slant up or down the stereo field, and off the other side; a second or two after the last bird is out (silent then) it comes back the other way, as if it had turned round out of sight. FORWARD (toward the newest) then back, in turn, SWIRL their speed (a pass in ~10 s to 2 s). At each turn the lead passes on: the front bird of one arm (each arm in turn) takes the point, that arm moves up a place and the old leader goes to its back, no bird changing sides. GOOSE leaves the window whatever BIRDS says; the
   grains come down the V from its point, arm by arm, like wingbeats rippling down it (a strum). **PIGEON**: a fixed
@@ -272,7 +277,7 @@ SCALE (lit while notes are held), octave, grains sounding, FROZEN/LIVE).
 - `tests/run_tests.sh`: engine tests with ASan/UBSan (silence in gives silence out, dry passthrough is bit-exact at
   MIX 0, wet level, FREEZE, DENSITY's noon, determinism, the flock staying inside its window and moving only with
   SWIRL, singing birds matching sounding grains, every quality, sound from the first half second, extreme pitch and
-  feedback staying in range). Run in CI on every push.
+  feedback staying in range, STARLING's waves and DUNLIN's turns still coming after 20 hours). Run in CI on every push.
 - `build/tests/render IN.wav OUT.wav name=value … flock=trace.csv`: the engine over a WAV file on a PC, with an
   optional trace of the birds for plotting.
 - felucca-bsp's `tests/run_usb_host_tests.sh` models the USB host (including the host + audio build) and checks the

@@ -79,7 +79,10 @@ static struct {
     uint8_t slot[FL_N], at[FL_N];                 /* GOOSE: each bird's place in the V (0 the point, odd one arm, even
                                                    * the other, front to back), and the bird in each place */
     uint8_t lag[FL_N];                            /* DUNLIN: when the turn reaches each bird (10 ms steps) */
-    float sp_t, sp_next;                          /* the species' clock (s), and its next event (a wave, a turn, a swap) */
+    float sp_t, sp_next;                          /* the species' clock (s, kept under 256: sp_prep), and its next event
+                                                   * (a wave, a turn, a swap) */
+    float sk_ph, arm_ph;                          /* STARLING's skitter in the wave (~6 Hz), GOOSE's arms opening and
+                                                   * closing: their phases (0 .. 2 pi) */
     float wave_x, wave_v;                         /* STARLING: the agitation wave's place across, and its speed (0: none) */
     float h0x, h0y, h1x, h1y, turn_t0;            /* DUNLIN: the heading before the turn and after it, and when */
     float vhx, vhy;                               /* GOOSE: the V's heading, lagging the leader's (~1.2 s) */
@@ -100,8 +103,10 @@ static inline float fl_rand(void)                 /* -0.5 .. 0.5 */
     return (float)(int32_t)(F.rng >> 8) * (1.0f / 16777216.0f) - 0.5f;
 }
 
-/* sin on [-pi, pi], parabolic with a correction: error < 0.001. (fl_sin, fl_cos and fl_sqrt always inlined: on the FM-1
- * fl_shape, left in the flash, calls them too, and a direct call from there does not reach the engine's RAM code) */
+/* sin on [-pi, pi], parabolic with a correction: error < 0.001. Further out, x is brought in a turn at a time, so every
+ * phase given it wraps: one that ran on (a clock's, times a rate) cost more each second it ran. (fl_sin, fl_cos and
+ * fl_sqrt always inlined: on the FM-1 fl_shape, left in the flash, calls them too, and a direct call from there does not
+ * reach the engine's RAM code) */
 static inline __attribute__((always_inline)) float fl_sin(float x)
 {
     float y;
@@ -181,6 +186,7 @@ static void flock_init(uint32_t seed)
         F.slot[i] = F.at[i] = (uint8_t)i;
     F.sp_t = 0.0f;
     F.sp_next = 3.0f;
+    F.sk_ph = F.arm_ph = 0.0f;
     F.wave_v = 0.0f;
     F.wave_x = 0.0f;
     F.h0x = F.h1x = 1.0f;
@@ -641,6 +647,21 @@ static void sp_prep(float swirl, float dt)
     float pace = 0.3f + swirl;                    /* (SWIRL: how often things happen, as how fast they fly) */
     uint32_t i;
     F.sp_t += dt;
+    if (F.sp_t >= 256.0f) {                       /* (the clock kept under 256 s, and the times read against it moved
+                                                   * with it: run on, at 65,536 s (~18 h) its float's step passed twice
+                                                   * dt, adding dt changed nothing, and it stopped, and the waves and
+                                                   * turns with it. A wave or turn due, or one under way, moves exactly;
+                                                   * one long past stays past) */
+        F.sp_t -= 256.0f;
+        F.sp_next = F.sp_next > 256.0f ? F.sp_next - 256.0f : 0.0f;
+        F.turn_t0 = F.turn_t0 > 246.0f ? F.turn_t0 - 256.0f : -10.0f;
+    }
+    F.sk_ph += dt * 38.0f;                        /* (their own phases, not the clock times a rate: run on, that made
+    F.arm_ph += dt * 0.23f;                        * fl_sin slower by the second, and VAST's waves overran in ~10 min) */
+    if (F.sk_ph > 6.2831853f)
+        F.sk_ph -= 6.2831853f;
+    if (F.arm_ph > 6.2831853f)
+        F.arm_ph -= 6.2831853f;
     if (F.species != SP_GOOSE)
         F.g_on = 0;                               /* (GOOSE again later: a new pass, from off the window) */
     switch (F.species) {
@@ -748,7 +769,7 @@ static void sp_force(uint32_t i, const bird_t *b, float *fx, float *fy)
         if (F.wave_v != 0.0f) {                   /* in the band: skittering, side to side, each its own way */
             float d = b->x - F.wave_x;
             if (d < 0.2f && d > -0.2f) {
-                float z = fl_sin(F.sp_t * 38.0f + (float)i * 2.1f) * (1.0f - d * d * 25.0f);
+                float z = fl_sin(F.sk_ph + (float)i * 2.1f) * (1.0f - d * d * 25.0f);
                 *fy += z * 30.0f;
             }
         }
@@ -798,7 +819,7 @@ static int sp_target(uint32_t i, float *tx, float *ty)
                                                    * closing out of step (never a ruled V); turned by the V's lagging
                                                    * heading (sp_prep), not the leader's own, so it swings round
                                                    * slowly, and the birds further back come round later still */
-            float arm = 1.0f + 0.3f * fl_sin(F.sp_t * 0.23f + side * 1.3f);
+            float arm = 1.0f + 0.3f * fl_sin(F.arm_ph + side * 1.3f);
             float along = k * 0.065f * (1.0f + 0.35f * F.off[i]) + F.off[i] * 0.06f;
             float out = side * k * 0.05f * arm + F.hgt[i] * 0.09f;
             *tx = l->x - dx * along - dy * out;

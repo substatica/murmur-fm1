@@ -321,6 +321,59 @@ static void test_steady_count(void)
     CHECK(on > 0u && c.phasor < 32, "steady, wanted again: %u grains, count %d", on, (int)c.phasor);
 }
 
+/* flock.c alone: the species' clock. STARLING's skitter and GOOSE's arms took their phases from it (times a rate), and
+ * fl_sin brings its argument in a turn at a time, so each took longer as the clock ran on: VAST (STARLING's waves at
+ * full tilt) overran on the FM-1 after ~10 min. And at 65,536 s (~18 h) the clock stopped (dt under half a step of its
+ * float), and the waves and turns with it. Now those phases wrap, and the clock is kept under 256 s, the times read
+ * against it moving with it */
+#define GR_FAR(fn) fn
+#include "flock.c"
+static void test_species_clock(void)
+{
+    const float dt = FL_DT;
+    uint32_t sp, n, events, bad, end = (uint32_t)(20.0f * 3600.0f / dt), last = (uint32_t)(19.0f * 3600.0f / dt);
+    for (sp = SP_STARLING; sp <= SP_DUNLIN; sp++) {   /* 20 h of it: the clock and the phases in bounds, and the
+                                                       * waves (STARLING) or turns (DUNLIN) still coming in the last hour */
+        flock_init(9u);
+        F.species = (uint8_t)sp;
+        events = bad = 0;
+        for (n = 0; n < end; n++) {
+            int calm = F.wave_v == 0.0f;
+            sp_prep(0.4f, dt);
+            if (n >= last)
+                events += sp == SP_STARLING ? calm && F.wave_v != 0.0f : F.turn_t0 == F.sp_t;
+            bad += !(F.sp_t >= 0.0f && F.sp_t < 256.0f) || !(F.sk_ph >= 0.0f && F.sk_ph <= 6.2831853f) ||
+                   !(F.arm_ph >= 0.0f && F.arm_ph <= 6.2831853f);
+        }
+        printf("  species %u, 20 h of its clock: %u %s in the last hour, at %.1f s\n", sp, events,
+               sp == SP_STARLING ? "waves" : "turns", (double)F.sp_t);
+        CHECK(bad == 0, "species %u: the clock or a phase out of bounds %u times in 20 h", sp, bad);
+        CHECK(events > (sp == SP_STARLING ? 250u : 1000u), "species %u: %u events in the 20th hour", sp, events);
+    }
+    for (sp = SP_STARLING; sp <= SP_DUNLIN; sp++) {   /* across the clock's wrap: a turn under way goes on, and the next
+                                                       * wave or turn comes when it was due */
+        float age = 0.49f, was;
+        uint32_t wraps = 0;
+        flock_init(9u);
+        F.species = (uint8_t)sp;
+        F.sp_t = 255.99f;
+        F.turn_t0 = 255.5f;
+        F.sp_next = 256.8f;                   /* (due in 0.81 s: the 280th step) */
+        for (n = 1, bad = 0; n < 1000u; n++) {
+            was = F.sp_t;
+            sp_prep(0.4f, dt);
+            wraps += F.sp_t < was;
+            if (sp == SP_STARLING ? F.wave_v != 0.0f : F.turn_t0 == F.sp_t)
+                break;
+            age += dt;
+            bad += fabsf(F.sp_t - F.turn_t0 - age) > dt / 6.0f;
+        }
+        CHECK(wraps == 1u, "species %u: the clock wrapped %u times, at %f now", sp, wraps, (double)F.sp_t);
+        CHECK(n >= 279u && n <= 281u, "species %u: due at the 280th step, came at the %uth", sp, n);
+        CHECK(bad == 0, "species %u: the turn's age jumped %u times across the wrap", sp, bad);
+    }
+}
+
 static void test_deterministic(void)
 {
     gr_params_t p;
@@ -1047,6 +1100,7 @@ int main(void)
     test_wet_and_freeze();
     test_no_grains_at_noon();
     test_steady_count();
+    test_species_clock();
     test_deterministic();
     test_flock();
     test_species();
