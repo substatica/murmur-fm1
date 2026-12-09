@@ -22,7 +22,21 @@ This is version {{VERSION}}. You install it at your own risk, and the installer 
   its grains come from Mutable Instruments Clouds (Emilie Gillet, MIT) as ported by KARMA, and its USB host audio
   from JIANT FM.
 
-To use an audio interface, plug it into the FM-1 with its own power (the FM-1 doesn't power its USB port), hold
-HOME and set INPUT to INTERFACE.
+## Hardware required for FM-1 audio in
+
+From a computer, a USB cable is all you need: the FM-1 shows up as a sound card called "MURMUR FM-1".
+
+Without a computer, you need two things:
+
+- A class-compliant USB audio interface. A small USB sound card works:
+  [Amazon](https://referrals.substatica.com/?sku=usb-sound-card),
+  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-sound-card).
+- Power for it, because the FM-1 doesn't power its USB port. A USB charge splitter cable (a USB-C OTG Y cable with
+  a charging input) does this: [Amazon](https://referrals.substatica.com/?sku=usb-charge-splitter),
+  [AliExpress](https://referrals.substatica.com/?sku=ali-express-usb-charge-splitter).
+
+Plug the interface into the FM-1, hold HOME and set INPUT to INTERFACE.
+
+These are referral links: buying through them supports murmur.
 
 M-VAVE and FM-1 are trademarks of their owners. murmur is not affiliated with M-VAVE or Mutable Instruments.
