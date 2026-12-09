@@ -10,13 +10,15 @@ mode) or from a computer playing into it. murmur records the last few seconds in
 wheels through a window of it like a murmuration of starlings. Where each grain reads, and where it sits in the
 stereo field, follow the flock. The screen shows the buffer with the flock flying over it.
 
-![The boot screen: a murmuration streaming clockwise round the word MURMUR](docs/img/intro.png)
+![The boot screen: a murmuration streaming clockwise round the word MURMUR, the version under it](docs/img/intro.png)
 ![The flock over the buffer: oldest sound left, now right; amber birds are sounding a grain](docs/img/murmuration.gif)
 
 *The engine's flock, traced by `tests/render` (SWIRL 0.6, WIDTH 0.3): x is where in the buffer a grain reads, y is
 its stereo position, amber birds are sounding a grain.*
 
-**Status:** pre-release. It runs on the FM-1; the engine is also tested on a PC. The user's manual is
+**Status:** beta. The current version is **0.1-beta**: its package, `murmur-0.1-beta.fwsc`, is on the
+[releases page](https://github.com/substatica/murmur-fm1/releases), and the FM-1 shows the version on its boot
+screen and in OPTIONS (VERSION). It runs on the FM-1; the engine is also tested on a PC. The user's manual is
 [app/docs/MANUAL.md](app/docs/MANUAL.md); the design is [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Hardware you need
@@ -30,7 +32,7 @@ its stereo position, amber birds are sounding a grain.*
 ## Playing it
 
 HOME goes back to the GRAIN page; hold it for OPTIONS: INPUT (switches the USB port to host mode for an interface;
-it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (untouched a while, the screen shows the flock alone, the flock over the window's waveform, or the whole view; any touch wakes it), SAVER AFTER (how long: 10 s to 10 min), KEY SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it) and MIDI CH. K1–K4 play the page's parameters. The pages follow the buttons: HOME GRAIN, FX, SEL FLOCK, ENV,
+it always starts in device mode, so updates keep working), BIRDS (FREE: the flock may swoop out of the window and back; INSIDE: kept in it), COLOR (the screen's accent), SAVER (untouched a while, the screen shows the flock alone, the flock over the window's waveform, or the whole view; any touch wakes it), SAVER AFTER (how long: 10 s to 10 min), KEY SCALE, PRESETS (which presets the PRESET knob steps through), GLIDE (how long a preset takes to glide in), RESTORE (power-on as you left it), MIDI CH, STATUS (the load and any dropouts) and VERSION (the firmware's version). K1–K4 play the page's parameters. The pages follow the buttons: HOME GRAIN, FX, SEL FLOCK, ENV,
 LFO, EDIT MOTION, GLO GLOBAL (FX again: its next row); SELECT scrolls them, and ALGO scrolls a page's rows (FX:
 REVERB, DELAY, DRIVE, CHORUS, ARP; FLOCK: SPECIES). DRIVE has four TYPEs (SOFT, HARD, FOLD, BITS) and a TONE; the LFO moves
 any parameter you pick (DEST), the effects' too, or the grains' level (GRAIN LVL: a tremolo), with one of six SHAPEs (SINE, TRI, SAW, SQUARE, S+H, DRIFT). SPECIES changes how the flock flies, after real birds: STARLING (a murmuration, after a published
@@ -61,13 +63,14 @@ the browser emulator there is no USB audio, so murmur granulates a demo sound of
 `PLAT_WEB` only). To build the site, use WSL with Emscripten 6.0.10 (`source ~/emsdk/emsdk_env.sh`):
 
 ```sh
-sh tools/build.sh --release 0.1                                   # app/build/murmur-0.1.fwsc, identity FM-1_68000100
-python3 platform/fm1-base/tools/build.py app --web --release 0.1  # the emulator: app/build/emu
-python3 platform/fm1-base/tools/make_site.py app app/build/murmur-0.1.fwsc 0.1 app/build/site
+sh tools/build.sh --release 0.1-beta                                   # app/build/murmur-0.1-beta.fwsc, identity FM-1_68000100
+python3 platform/fm1-base/tools/build.py app --web --release 0.1-beta  # the emulator: app/build/emu
+python3 platform/fm1-base/tools/make_site.py app app/build/murmur-0.1-beta.fwsc 0.1-beta app/build/site
 ```
 
-To check it locally, run `python3 -m http.server -d app/build/site`. Then
-`sh platform/fm1-base/tools/publish_site.sh app 0.1` pushes it to the `gh-pages` branch. GitHub Pages needs the
+`--release` sets the version the FM-1 shows (0.1-BETA; a build without it says DEV). To check the site locally, run
+`python3 -m http.server -d app/build/site`. Then
+`sh platform/fm1-base/tools/publish_site.sh app 0.1-beta` pushes it to the `gh-pages` branch. GitHub Pages needs the
 repository to be public (or a paid plan). `fm1.toml`'s `install` and `site` already point at
 `substatica.github.io/murmur-fm1`.
 

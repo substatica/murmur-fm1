@@ -26,7 +26,8 @@
  *               SAVER AFTER (10 s .. 10 min; 30 s at first), KEY SCALE (the keys: CHROM, MAJOR, MINOR, PENTA,
  *               MIN PENTA, 4TH+5TH, 5TH+OCT), PRESETS (what PRESET steps through: FACTORY, FACTORY+USER, USER,
  *               USER+FACTORY), GLIDE (a preset's values glide there over 0 .. 10 s), RESTORE (ON: power-on as it
- *               was left, LAST; OFF: as MURMUR), MIDI CH
+ *               was left, LAST; OFF: as MURMUR), MIDI CH, STATUS (read only: the load, dropouts, flash holds),
+ *               VERSION (read only: the firmware's, as on the boot screen: 0.1-BETA; DEV a build without --release)
  *   keys        held: grains stream at the key's pitch (C4: the sound's own; up to 6 at once), alongside the
  *               cloud at PITCH; OPTIONS' KEY SCALE maps the keys to a scale or to intervals
  *   OCT- OCT+   the keys' octave                  SAVE            the user presets, listed: SELECT a slot, PLAY
@@ -1320,9 +1321,9 @@ static void midi(void)
  * are saved with the sound when SAVE is pressed (LAST) */
 #define HOME_HOLD_MS 600u
 enum { OPT_INPUT, OPT_BIRDS, OPT_COLOR, OPT_SAVER, OPT_SAVER_T, OPT_SCALE, OPT_PRESETS, OPT_GLIDE, OPT_RESTORE,
-       OPT_MIDI, OPT_STATUS, NOPT };
+       OPT_MIDI, OPT_STATUS, OPT_VERSION, NOPT };
 static const char *const OPT_NAME[NOPT] = {"INPUT", "BIRDS", "COLOR", "SAVER", "SAVER AFTER", "KEY SCALE",
-                                            "PRESETS", "GLIDE", "RESTORE", "MIDI CH", "STATUS"};
+                                            "PRESETS", "GLIDE", "RESTORE", "MIDI CH", "STATUS", "VERSION"};
 static struct {
     uint8_t on, row;
 } opt;
@@ -1354,6 +1355,8 @@ static void opt_text(uint32_t o, char *b)
         text_cat(b, d);
         break;
     }
+    case OPT_VERSION: text_cat(b, APP_VERSION); break;   /* (read only: tools/build.py --release's, else fm1b_config.h's
+                                                          * DEV) */
     case OPT_SCALE: text_cat(b, SCALE_NAME[set.scale < NSCALES ? set.scale : 0]); break;
     case OPT_PRESETS: text_cat(b, SCROLL_NAME[set.scroll & 3u]); break;
     case OPT_GLIDE:
@@ -1384,7 +1387,8 @@ static void opt_step(int32_t e)              /* a knob on the options: the row's
 {
     char t[OPT_TEXT];
     switch (opt.row) {
-    case OPT_STATUS: return;                 /* (read only) */
+    case OPT_STATUS:
+    case OPT_VERSION: return;                /* (read only) */
     case OPT_INPUT:
         if ((e > 0) == (plat_usb_host_state() == USBH_OFF))
             host_toggle();                   /* (it says what it does) */
@@ -2383,11 +2387,12 @@ static void intro_step(void)
     }
 }
 
-/* the whole screen, three bands of 80 rows: the word, and the birds as the view draws them */
+/* the whole screen, three bands of 80 rows: the word (the version under it, as OPTIONS' VERSION), and the birds as
+ * the view draws them */
 static void intro_draw(void)
 {
     gr_bird_t b[IN_N];
-    int32_t bx[IN_N], by[IN_N], wd = text_w(&FONT_L, APP_NAME);
+    int32_t bx[IN_N], by[IN_N], wd = text_w(&FONT_L, APP_NAME), wv = text_w(&FONT_XS, APP_VERSION);
     uint32_t band, i;
     for (i = 0; i < IN_N; i++) {
         /* depth: slow waves rolling through the flock; light: a ripple running round the word, each bird lit as it
@@ -2404,8 +2409,10 @@ static void intro_draw(void)
     for (band = 0; band < 3u; band++) {
         int32_t y0 = (int32_t)band * 80;
         cv_begin(240, 80, C_BLACK);
-        if (band == 1u)
+        if (band == 1u) {
             cv_text((240 - wd) / 2, 120 - y0 - 16, &FONT_L, APP_NAME, APP_SPLASH_RGB);
+            cv_text((240 - wv) / 2, 120 - y0 + 22, &FONT_XS, APP_VERSION, C_GRAY);   /* (rows 142..156) */
+        }
         for (i = 0; i < IN_N; i++) {
             bx[i] = (int32_t)intro.x[i];
             by[i] = (int32_t)intro.y[i] - y0;
